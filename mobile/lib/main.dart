@@ -170,7 +170,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         if (all.length > 6) Padding(padding: const EdgeInsets.only(top: 14), child: TextField(onChanged: (v) => setState(() => find = v), decoration: const InputDecoration(hintText: 'Search what you’ve said', prefixIcon: Icon(Icons.search_rounded)))),
       ],
       for (final e in list.take(200)) ...[
-        if (day != (day = dayName(e.at))) Padding(padding: const EdgeInsets.only(top: 24, bottom: 4), child: Text(day!, style: type(15, w: 550, color: l.dim))),
+        if (day != (day = dayName(e.at))) Padding(padding: const EdgeInsets.only(top: 24, bottom: 4), child: Text(day, style: type(15, w: 550, color: l.dim))),
         e.failed.isEmpty ? row(e, l) : lost(e, l),
       ],
       if (list.isEmpty && find.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 20), child: Text('Nothing matches “$find”.', style: type(17, color: l.dim))),
