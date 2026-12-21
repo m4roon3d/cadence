@@ -120,6 +120,10 @@ class VoiceKeyboard : InputMethodService() {
             val b = if (Build.VERSION.SDK_INT >= 30) w.getInsets(WindowInsets.Type.navigationBars()).bottom else @Suppress("DEPRECATION") w.systemWindowInsetBottom
             v.setPadding(0, 0, 0, b); w
         }
+        it.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = v.requestApplyInsets()
+            override fun onViewDetachedFromWindow(v: View) {}
+        })
         draw()
     }
 
@@ -127,6 +131,7 @@ class VoiceKeyboard : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        root?.requestApplyInsets()
         val from = info.packageName ?: ""
         if (from != app) { forget(); app = from }
         val kind = info.inputType and InputType.TYPE_MASK_CLASS; val sort = info.inputType and InputType.TYPE_MASK_VARIATION
@@ -156,9 +161,13 @@ class VoiceKeyboard : InputMethodService() {
     private fun go(s: Step) { step = s; draw() }
     private fun openApp() { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 
+    /** Back to the keyboard they came from, or failing that, the first ordinary one they use. */
     private fun leave() {
-        val left = if (Build.VERSION.SDK_INT >= 28) switchToPreviousInputMethod() else false
-        if (!left) getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+        if (Build.VERSION.SDK_INT >= 28 && switchToPreviousInputMethod()) return
+        val m = getSystemService(InputMethodManager::class.java)
+        val usual = m.enabledInputMethodList.firstOrNull { k -> k.packageName != packageName && (k.subtypeCount == 0 || (0 until k.subtypeCount).any { k.getSubtypeAt(it).mode == "keyboard" }) }
+        if (usual == null) { m.showInputMethodPicker(); return }
+        try { switchInputMethod(usual.id) } catch (_: Exception) { m.showInputMethodPicker() }
     }
 
     // ---- Talking ----
