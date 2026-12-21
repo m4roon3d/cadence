@@ -2,6 +2,7 @@
 # Walks the app through an emulator and prints small screenshots into the log.
 P=dev.m4roon3d.cadence; N=0
 shot() { sleep "${2:-2}"; adb exec-out screencap -p > /tmp/s.png; convert /tmp/s.png -resize 360x -quality 72 /tmp/s.jpg; echo "SHOT $1 $(base64 -w0 /tmp/s.jpg)"; }
+adb shell settings put global hide_error_dialogs 1; sleep 20; adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
 adb install -r build/app/outputs/flutter-apk/app-debug.apk
 adb shell am start -n $P/.MainActivity; shot 1-first 12
 adb shell pm grant $P android.permission.RECORD_AUDIO
