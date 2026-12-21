@@ -34,6 +34,12 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk cadence.apk; ls -la cadence.apk
       - uses: actions/upload-artifact@v5
         with: { name: cadence-apk, path: mobile/cadence.apk }
+      - name: Put a preview on the releases page
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view android-preview >/dev/null 2>&1 || gh release create android-preview --prerelease --title "Cadence for Android, preview" --notes "A build to try before it is merged."
+          gh release upload android-preview cadence.apk --clobber
       - name: Put it on the releases page
         if: github.ref == 'refs/heads/main'
         env: { GH_TOKEN: "${{ github.token }}" }

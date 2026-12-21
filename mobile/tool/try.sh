@@ -12,26 +12,24 @@ KEY=$(python3 -c "
 import re
 m=re.search(r'<node[^>]*class=\"android.widget.EditText\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',open('/tmp/k.xml').read()); a=list(map(int,m.groups())) if m else [0]*4; print((a[0]+a[2])//2,(a[1]+a[3])//2)")
 echo "KEYBOX $KEY"; adb shell input keyevent BACK
-# Find a text box in another app before the bubble is on: uiautomator switches accessibility off while it looks.
-adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact; sleep 8
-adb shell uiautomator dump /sdcard/u.xml; adb shell cat /sdcard/u.xml > /tmp/u.xml
-XY=$(python3 - <<'PY'
-import re
-for m in re.finditer(r'<node[^>]*class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', open('/tmp/u.xml').read()):
-    a=list(map(int,m.groups())); print((a[0]+a[2])//2,(a[1]+a[3])//2); break
-PY
-)
-echo "TEXTBOX $XY"
-adb shell settings put secure enabled_accessibility_services $P/$P.BubbleService; adb shell settings put secure accessibility_enabled 1; sleep 4
-adb shell input tap $XY; shot 3-bubble 8
-adb shell am broadcast -a $P.TRY --es raw "'um meet priya at 2 pm actually 3 pm'"; shot 4-written 9
-adb shell am broadcast -a $P.TRY --es raw "'and bring cake'"; shot 5-again 5
-W=$(adb shell dumpsys window windows | tr -d '\r' | grep -A25 "$P" | grep -m1 -oE "[fF]rame=\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"); echo "BUBBLE $W"
-B=$(echo "$W" | grep -oE "[0-9]+" | xargs | awk '{print int(($1+$3)/2), int(($2+$4)/2)}')
-adb shell input tap $B; shot 6-listening 1; adb shell am start -n $P/.MainActivity; shot 8-left 6
-adb shell input tap $((X*91/100)) $((Y*9/100)); sleep 3; adb shell input tap $KEY; shot 9-password 5
-adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2
-adb shell input tap $((X/2)) $((Y*23/100)); shot 10-own 5
-adb shell am broadcast -a $P.TRY --es raw "'it actually works really well'"; shot 11-ownwritten 5
-adb shell input keyevent BACK; sleep 2; adb shell input tap $((X/2)) $((Y*92/100)); shot 12-record 3
-adb logcat -d | grep -E "FATAL|E/.*cadence|BubbleService" | tail -30
+# ---- The voice keyboard ----
+at() { adb logcat -d -s CadenceTry | tr -d '\r' | grep " AT $1 " | tail -1 | awk '{print $(NF-1), $NF}'; }
+press() { local p; p=$(at "$1"); echo "PRESS $1 at $p"; [ -n "$p" ] && adb shell input tap $p; }
+FIELD='import re
+for m in re.finditer(r"<node[^>]*class=\"android.widget.EditText\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", open("/tmp/u.xml").read()):
+    a=list(map(int,m.groups())); print((a[0]+a[2])//2,(a[1]+a[3])//2); break'
+text() { adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb shell cat /sdcard/u.xml > /tmp/u.xml; echo "TEXT $1: $(python3 -c 'import re;print(re.findall(r"text=\"([^\"]*)\"[^>]*class=\"android.widget.EditText\"",open("/tmp/u.xml").read())[:2])')"; }
+adb shell am force-stop $P; adb shell "run-as $P sh -c 'mkdir -p files && echo \"{\\\"key\\\":\\\"try\\\"}\" > files/cadence.json'"; adb shell run-as $P cat files/cadence.json
+OLD=$(adb shell settings get secure default_input_method | tr -d '\r'); echo "OLD $OLD"
+adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact; sleep 8; text start; XY=$(python3 -c "$FIELD"); echo "FIELD $XY"
+adb shell ime enable $P/.VoiceKeyboard; adb shell input tap $XY; sleep 3; adb shell ime set $P/.VoiceKeyboard; shot 3-panel 6
+adb shell am broadcast -a $P.SAY --es raw "'um tomorrow we meet 3 pm possible or not'"; shot 4-preview 5
+press Friendly; shot 5-friendly 4
+press Insert; shot 6-inserted 4; text inserted; echo "NOW $(adb shell settings get secure default_input_method)"
+adb shell ime set $P/.VoiceKeyboard; sleep 3; press Rewrite; shot 7-rewrite 5; press Insert; sleep 3; text rewritten
+adb shell ime set $P/.VoiceKeyboard; sleep 3; press Talk; shot 8-listening 2; shot 9-after 7
+adb shell input keyevent BACK; sleep 2
+adb shell cmd uimode night yes; adb shell am start -n $P/.MainActivity; sleep 5; adb shell input tap $((X*91/100)) $((Y*9/100)); sleep 3; adb shell input tap $KEY; shot 10-password 5
+adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; shot 11-home 3
+adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact; sleep 4; adb shell input tap $XY; sleep 3; adb shell am broadcast -a $P.SAY --es raw "'um tomorrow we meet 3 pm possible or not'"; shot 12-darkpreview 5
+adb logcat -d | grep -E "FATAL|AndroidRuntime: |E/.*cadence|E flutter" | grep -v "VM exiting\|Calling main\|START\|Using default\|lock prof\|Shutting" | tail -30

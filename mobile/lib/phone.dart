@@ -24,6 +24,7 @@ class Phone {
   Future<String> dir() async => (await _c.invokeMethod<String>('dir'))!;
   Future<Map<String, bool>> status() async => (await _c.invokeMapMethod<String, bool>('status')) ?? {};
   Future<bool> askMic() async => await _c.invokeMethod<bool>('askMic') ?? false;
+  Future<void> openKeyboards() => _c.invokeMethod('openKeyboards');
   Future<void> openBubble() => _c.invokeMethod('openBubble');
   Future<void> openApp() => _c.invokeMethod('openApp');
   Future<void> openUrl(String url) => _c.invokeMethod('openUrl', {'url': url});

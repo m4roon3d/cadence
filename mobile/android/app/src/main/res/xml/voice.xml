@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="dev.m4roon3d.cadence.MainActivity"
+    android:supportsSwitchingToNextInputMethod="true">
+    <subtype android:label="@string/voice" android:imeSubtypeMode="voice" android:overridesImplicitlyEnabledSubtype="true" />
+</input-method>
