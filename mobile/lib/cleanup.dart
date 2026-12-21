@@ -179,7 +179,7 @@ String _case(String kind, List<String> w) => switch (kind) {
       'kebab' => w.join('-'),
       _ => w.join('_').toUpperCase(),
     };
-String _code(String text, _Vault vault) => text.replaceAllMapped(_rx(r'\b(camel|pascal|snake|kebab|constant)[ \-]?case[ \t]+((?:[a-z0-9]+[ \t]*){1,8})'), (m) {
+String _code(String text, _Vault vault) => text.replaceAllMapped(_rx(r'\b(camel|pascal|snake|kebab|constant)[ \-]?case[ \t]+((?:(?!(?:camel|pascal|snake|kebab|constant)[ \-]?case\b)[a-z0-9]+[ \t]*){1,8})'), (m) {
       final all = m[2]!.trim().split(RegExp(r'\s+')), use = <String>[];
       for (final x in all) {
         final w = x.toLowerCase();
