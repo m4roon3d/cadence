@@ -19,6 +19,9 @@ class Entry {
 const places = {'message': 'Message', 'email': 'Email', 'note': 'Note', 'code': 'Code'};
 const _tones = {'message': 'casual', 'email': 'formal', 'note': 'casual', 'code': 'casual'};
 const tones = {'relaxed': 'Relaxed, all lowercase', 'casual': 'Natural', 'formal': 'Formal', 'upbeat': 'Upbeat'};
+/// How Gemini should write it. The first is the default for chats.
+const styles = {'fix': 'Fix my English', 'friendly': 'Friendly', 'professional': 'Professional', 'english': 'In English', 'said': 'As I said it'};
+const _styles = {'message': 'fix', 'email': 'professional', 'note': 'fix', 'code': 'fix'};
 const languages = {'en-IN': 'English (India)', 'en-US': 'English (US)', 'en-GB': 'English (UK)', 'hi-IN': 'Hindi, हिन्दी', 'kn-IN': 'Kannada, ಕನ್ನಡ', 'ta-IN': 'Tamil', 'te-IN': 'Telugu', 'ml-IN': 'Malayalam', 'mr-IN': 'Marathi', 'bn-IN': 'Bengali', 'gu-IN': 'Gujarati', 'es-ES': 'Spanish', 'fr-FR': 'French', 'de-DE': 'German', 'pt-BR': 'Portuguese', 'ja-JP': 'Japanese'};
 
 /// Guesses what someone is writing from the app they are in.
@@ -65,12 +68,20 @@ class Store {
   String get model => _s('model', 'gemini-3.5-flash-lite');
   String get place => places.containsKey(_s('place', '')) ? _s('place', '') : 'message';
   String get theme => _s('theme', 'system');
-  bool get polish => _b('polish', true);
   bool get save => _b('save', true);
+  bool get back => _b('back', true);
   bool get roman => _b('roman', false);
   bool get welcomed => _b('welcomed', false);
   Map<String, bool> get rules => {for (final k in defaultRules.keys) k: _b('rule.$k', true)};
   String tone(String place) => tones.containsKey(_s('tone.$place', '')) ? _s('tone.$place', '') : _tones[place] ?? 'casual';
+
+  /// Remembered for each app, then for the kind of writing.
+  String style(String app, String place) {
+    for (final k in ['style.$app', 'style.$place']) {
+      if (styles.containsKey(_s(k, ''))) return _s(k, '');
+    }
+    return _styles[place] ?? 'fix';
+  }
 
   List<Entry> get history => _list('history').map(Entry.from).toList();
   List<Word> get words => _list('words').map((m) => Word('${m['term'] ?? ''}', '${m['heard'] ?? ''}')).toList();

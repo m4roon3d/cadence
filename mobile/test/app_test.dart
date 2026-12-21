@@ -40,17 +40,64 @@ void main() {
     expect([s.history.length, s.words.length, s.lang], [1, 0, 'en-IN']);
   });
 
+  group('with a Gemini key', () {
+    late Store s;
+    final asked = <(String, Object)>[];
+    final real = generate;
+    setUp(() {
+      asked.clear();
+      s = Store(dir.path).load()..set('key', 'k');
+      generate = (s, system, parts, {schema}) async { asked.add((system, parts.first)); return 'Could you please send the report today?'; };
+    });
+    tearDown(() => generate = real);
+
+    test('broken English is rewritten, not only tidied', () async {
+      final f = await finish(s, raw: 'you send report today no', app: 'com.whatsapp');
+      expect(f.text, 'Could you please send the report today?');
+      expect(asked.single.$1, contains('may not be a native English speaker'));
+      expect('${asked.single.$2}', contains('you send report today no'));
+      expect(s.load().history.single.raw, 'you send report today no');
+    });
+    test('email starts professional, and each app remembers its own', () async {
+      expect((await answer('about', {'dir': dir.path, 'app': 'com.google.android.gm'}))['style'], 'professional');
+      await answer('choose', {'dir': dir.path, 'app': 'com.whatsapp', 'style': 'friendly'});
+      expect((await answer('about', {'dir': dir.path, 'app': 'com.whatsapp'}))['style'], 'friendly');
+      expect((await answer('about', {'dir': dir.path, 'app': 'com.slack'}))['style'], 'fix');
+    });
+    test('as I said it never leaves the phone', () async {
+      expect((await finish(s, raw: 'um you send report', app: 'com.whatsapp', style: 'said')).text, 'You send report.');
+      expect(asked, isEmpty);
+    });
+    test('a preview is saved only once it goes in', () async {
+      final m = await answer('finish', {'dir': dir.path, 'app': 'com.whatsapp', 'raw': 'you send report', 'keep': false});
+      expect(m['heard'], 'you send report');
+      expect(s.load().history, isEmpty);
+      await answer('keep', {'dir': dir.path, 'app': 'com.whatsapp', 'heard': m['heard'], 'text': m['text'], 'secs': 2});
+      expect(s.load().history.single.text, 'Could you please send the report today?');
+    });
+    test('when Gemini fails the words still arrive, with the reason', () async {
+      generate = (s, system, parts, {schema}) async => throw const AiError('No connection.');
+      final f = await finish(s, raw: 'um you send report', app: 'com.whatsapp');
+      expect([f.text, f.note.startsWith('No connection.')], ['You send report.', true]);
+      expect((await answer('restyle', {'dir': dir.path, 'app': 'x', 'heard': 'hi', 'style': 'friendly'}))['note'], 'No connection.');
+    });
+  });
+  test('without a key it says why the English was not fixed', () async {
+    final f = await finish(Store(dir.path).load(), raw: 'you send report', app: 'com.whatsapp');
+    expect(f.note, contains('Gemini key'));
+  });
+
   for (final dark in [false, true]) {
     testWidgets('screens fit a small phone, ${dark ? 'dark' : 'light'}', (t) async {
       t.view..physicalSize = const Size(360 * 3, 640 * 3)..devicePixelRatio = 3;
       addTearDown(t.view.reset);
-      var bubble = false;
-      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('cadence/native'), (c) async => c.method == 'status' ? {'mic': true, 'bubble': bubble, 'device': true, 'live': true} : null);
+      var on = false;
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('cadence/native'), (c) async => c.method == 'status' ? {'mic': true, 'bubble': false, 'keyboard': on, 'device': true, 'live': true} : null);
       final s = Store(dir.path).load()..set('theme', dark ? 'dark' : 'light')..set('key', 'k');
       await t.pumpWidget(CadenceApp(s));
       await t.pumpAndSettle();
       expect(find.text('Talk in any app'), findsOneWidget);
-      bubble = true;
+      on = true;
       s.put(Entry(id: 'a', at: DateTime.now(), text: 'Hello there.', raw: 'um hello there'));
       s.put(Entry(id: 'b', at: DateTime.now(), failed: 'You’re offline.', wav: 'x'));
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);

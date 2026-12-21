@@ -14,17 +14,12 @@ Future<void> main() async {
   runApp(CadenceApp(Store(await Phone.it.dir()).load()));
 }
 
-/// Runs behind the bubble, with no screen of its own.
+/// Runs behind the bubble and the voice keyboard, with no screen of its own.
 @pragma('vm:entry-point')
-void bubbleMain() {
+void brainMain() {
   WidgetsFlutterBinding.ensureInitialized();
   const c = MethodChannel('cadence/brain');
-  c.setMethodCallHandler((call) async {
-    if (call.method != 'finish') throw MissingPluginException();
-    final a = call.arguments as Map;
-    final f = await finish(Store('${a['dir']}').load(), raw: a['raw'] as String?, wav: a['wav'] as String?, secs: (a['secs'] as num).toDouble(), app: '${a['app'] ?? ''}');
-    return {'text': f.text, 'note': f.note};
-  });
+  c.setMethodCallHandler((call) => answer(call.method, call.arguments as Map));
   c.invokeMethod('ready');
 }
 
@@ -146,7 +141,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   // ---- Dictate ----
   List<Widget> dictate(Look l) {
     final all = s.history, list = find.isEmpty ? all : all.where((e) => '${e.text} ${e.raw}'.toLowerCase().contains(find.toLowerCase())).toList();
-    final ready = (status['mic'] ?? true) && (status['bubble'] ?? true);
+    final ready = (status['mic'] ?? true) && ((status['keyboard'] ?? true) || (status['bubble'] ?? true));
     final week = all.where((e) => DateTime.now().difference(e.at).inDays < 7).fold(0, (n, e) => n + e.words);
     String? day;
     return [
@@ -160,9 +155,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       ],
       if (ready) ...[
         const SizedBox(height: 22),
-        TextField(controller: trial, minLines: 1, maxLines: 4, decoration: const InputDecoration(hintText: 'Try it: tap here, then the bubble')),
+        TextField(controller: trial, minLines: 1, maxLines: 4, decoration: const InputDecoration(hintText: 'Try it here')),
         const SizedBox(height: 6),
-        Text('The bubble sits above your keyboard in every app. Tap it to talk and tap again to finish, or hold it while you speak.', style: type(15, color: l.dim)),
+        Text((status['keyboard'] ?? false) ? 'While you’re typing in any app, tap the small keyboard button at the bottom corner of the screen and pick Cadence. On Gboard you can also hold the space bar.' : 'The bubble sits above your keyboard in every app. Tap it to talk and tap again to finish.', style: type(15, color: l.dim)),
+        if (s.key.isEmpty) ...[const SizedBox(height: 14), Container(padding: const EdgeInsets.fromLTRB(18, 14, 18, 16), decoration: BoxDecoration(color: l.sunk, borderRadius: BorderRadius.circular(18)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Grammar and tone are off. Cadence needs your Gemini key to fix your English or make it friendly or professional.'), const SizedBox(height: 10), Pill('Add my key', settings, icon: Icons.key_rounded)]))],
       ],
       if (all.isNotEmpty) ...[
         const SizedBox(height: 22),
@@ -204,10 +200,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           const Text('The microphone is on only while you’re recording. The screen or the bubble always shows it.'), const SizedBox(height: 14),
           Pill('Allow microphone', () async { if (!await Phone.it.askMic()) await Phone.it.openApp(); await refresh(); }, icon: Icons.mic_none_rounded, solid: true),
         ] else ...[
-          const Text('A small bubble can sit above your keyboard and type what you say, in WhatsApp, Gmail or anywhere else.'), const SizedBox(height: 10),
-          Text('To do that, Android asks you to turn on Cadence under Accessibility. Cadence uses it to find the text box you’re in and write into it. It doesn’t store or send what’s on your screen, and it stays away from password boxes.', style: type(16, color: l.dim)), const SizedBox(height: 14),
-          Wrap(spacing: 8, runSpacing: 8, children: [Pill('I agree, turn it on', Phone.it.openBubble, solid: true), Pill('App info', Phone.it.openApp)]), const SizedBox(height: 14),
-          Text('Greyed out or “restricted”? Tap App info, then the three dots at the top, then Allow restricted settings. Android does this for apps installed outside the Play Store.', style: type(15, color: l.dim)),
+          const Text('Cadence is also a voice keyboard. Switch to it in WhatsApp, Gmail or anywhere else, say it, check the preview, and it goes in. Then your usual keyboard comes back.'), const SizedBox(height: 14),
+          Pill('Turn on the voice keyboard', Phone.it.openKeyboards, solid: true, icon: Icons.keyboard_voice_rounded), const SizedBox(height: 12),
+          Text('Android warns that any new keyboard can see what you type. Cadence has no letter keys, so your normal typing stays with your usual keyboard. It reads a text box only when you tap Rewrite.', style: type(15, color: l.dim)),
         ],
       ]),
     );
@@ -267,10 +262,13 @@ class _EntrySheetState extends State<EntrySheet> {
     super.dispose();
   }
 
-  Future<void> change(String how) async {
+  Future<void> restyle(String style) => ask(() => compose(widget.store, edit.text, place: widget.entry.place, style: style));
+  Future<void> change(String how) => ask(() => rewrite(widget.store, edit.text, how));
+
+  Future<void> ask(Future<String> Function() fn) async {
     setState(() => working = true);
     try {
-      final t = await rewrite(widget.store, edit.text, how);
+      final t = await fn();
       if (mounted) edit.text = t;
     } on AiError catch (e) {
       if (mounted) say(context, e.message);
@@ -294,7 +292,7 @@ class _EntrySheetState extends State<EntrySheet> {
           ]),
           if (widget.store.key.isNotEmpty) ...[
             const SizedBox(height: 20), Text(working ? 'Asking Gemini' : 'Change it with Gemini', style: type(15, w: 550, color: l.dim)), const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 8, children: [for (final o in const {'Shorter': 'Make it about half as long without losing any fact.', 'Friendlier': 'Make it warmer and more personal, without gushing.', 'Formal': 'Make it professional.', 'Bullets': 'Turn it into a short bulleted list.', 'In English': 'Translate it into natural English.', 'In Kannada': 'Translate it into natural, everyday Kannada in Kannada script.', 'In Hindi': 'Translate it into natural, everyday Hindi in Devanagari script.'}.entries) Pill(o.key, working ? null : () => change(o.value))]),
+            Wrap(spacing: 8, runSpacing: 8, children: [for (final st in styles.entries.where((x) => x.key != 'said')) Pill(st.value, working ? null : () => restyle(st.key)), for (final o in const {'Shorter': 'Make it about half as long without losing any fact.', 'Bullets': 'Turn it into a short bulleted list.', 'In Kannada': 'Translate it into natural, everyday Kannada in Kannada script.', 'In Hindi': 'Translate it into natural, everyday Hindi in Devanagari script.'}.entries) Pill(o.key, working ? null : () => change(o.value))]),
           ],
           if (e.raw.isNotEmpty && e.raw != e.text) ...[const SizedBox(height: 22), Text('What you said', style: type(15, w: 550, color: l.dim)), const SizedBox(height: 4), Text(e.raw, style: type(16, color: l.dim))],
         ]),

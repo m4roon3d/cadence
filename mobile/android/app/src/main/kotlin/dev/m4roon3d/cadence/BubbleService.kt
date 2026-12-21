@@ -22,10 +22,6 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
-import io.flutter.FlutterInjector
-import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.embedding.engine.dart.DartExecutor
-import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 import java.io.File
 
@@ -39,10 +35,6 @@ class BubbleService : AccessibilityService() {
     private var bubble: BubbleView? = null
     private lateinit var place: WindowManager.LayoutParams
     private var hearing: Hearing? = null
-    private var brain: MethodChannel? = null
-    private var engine: FlutterEngine? = null
-    private var ready = false
-    private val waiting = mutableListOf<() -> Unit>()
     private var app = ""
     private var turn = 0
     private val prefs by lazy { getSharedPreferences("bubble", MODE_PRIVATE) }
@@ -108,7 +100,7 @@ class BubbleService : AccessibilityService() {
                 prefs.edit().putBoolean("left", left).putInt("lift", (keyboardTop - dp(66) - place.y).coerceAtLeast(0)).apply()
             }
         })
-        try { windowManager.addView(v, place); bubble = v; wakeBrain() } catch (_: Exception) {}
+        try { windowManager.addView(v, place); bubble = v; Brain.wake(this) } catch (_: Exception) {}
     }
 
     private fun hide() { bubble?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }; bubble = null }
@@ -150,34 +142,12 @@ class BubbleService : AccessibilityService() {
 
     private fun cancel() { hearing?.cancel(); rest() }
 
-    // ---- Tidying happens in Dart, the same code the app and a future iPhone version use ----
-    private fun wakeBrain() {
-        if (engine != null) return
-        val e = FlutterEngine(this); engine = e
-        brain = MethodChannel(e.dartExecutor.binaryMessenger, "cadence/brain").also {
-            it.setMethodCallHandler { call, result -> if (call.method == "ready") { ready = true; result.success(null); waiting.forEach { w -> w() }; waiting.clear() } else result.notImplemented() }
-        }
-        e.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint(FlutterInjector.instance().flutterLoader().findAppBundlePath(), "package:cadence/main.dart", "bubbleMain"))
-    }
-
-    private fun think(mine: Int, raw: String?, wav: String?, seconds: Double) {
-        wakeBrain()
-        val ask = {
-            brain?.invokeMethod("finish", mapOf("dir" to filesDir.path, "raw" to raw, "wav" to wav, "secs" to seconds, "app" to app), object : MethodChannel.Result {
-                override fun success(r: Any?) {
-                    if (mine != turn) return
-                    val m = r as? Map<*, *>; val text = m?.get("text") as? String ?: ""; val note = m?.get("note") as? String ?: ""
-                    if (text.isNotEmpty()) write(text)
-                    if (note.isNotEmpty()) say(note)
-                    rest()
-                }
-                override fun error(code: String, message: String?, details: Any?) = lost()
-                override fun notImplemented() = lost()
-                private fun lost() { if (mine == turn) { if (!raw.isNullOrBlank()) write(raw) else say("Something went wrong. Try again."); rest() } }
-            })
-            Unit
-        }
-        if (ready) ask() else waiting.add(ask)
+    private fun think(mine: Int, raw: String?, wav: String?, seconds: Double) = Brain.ask(this, "finish", mapOf("raw" to raw, "wav" to wav, "secs" to seconds, "app" to app)) { m ->
+        if (mine != turn) return@ask
+        val text = m?.get("text") as? String ?: ""; val note = m?.get("note") as? String ?: ""
+        if (text.isNotEmpty()) write(text) else if (m == null && !raw.isNullOrBlank()) write(raw)
+        if (note.isNotEmpty()) say(note) else if (m == null) say("Something went wrong, so this is untidied.")
+        rest()
     }
 
     // ---- Writing into the text box ----
@@ -214,5 +184,5 @@ class BubbleService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean { shut(); return super.onUnbind(intent) }
     override fun onDestroy() { shut(); super.onDestroy() }
-    private fun shut() { trial?.let { unregisterReceiver(it) }; trial = null; main.removeCallbacksAndMessages(null); hearing?.cancel(); hearing = null; hide(); engine?.destroy(); engine = null; brain = null; ready = false }
+    private fun shut() { trial?.let { unregisterReceiver(it) }; trial = null; main.removeCallbacksAndMessages(null); hearing?.cancel(); hearing = null; hide() }
 }
