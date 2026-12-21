@@ -66,14 +66,23 @@ class BubbleService : AccessibilityService() {
     /** Shows the bubble only while a keyboard is up over an ordinary text box. */
     private fun look() {
         val b = bubble
-        if (b != null && b.state != BubbleView.State.REST) return
+        if (b != null && b.state == BubbleView.State.THINK) return
+        if (b != null && b.state == BubbleView.State.LISTEN) { watch(); return }
         val keyboard = try { windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } } catch (_: Exception) { null }
         val field = if (keyboard == null) null else field()
-        if (keyboard == null || field == null || !field.isEditable || field.isPassword || field.packageName == packageName) { hide(); return }
+        if (keyboard == null || field == null || !field.isEditable || field.isPassword) { hide(); return }
         app = field.packageName?.toString() ?: ""
         val top = Rect().also { keyboard.getBoundsInScreen(it) }.top
         show(top)
     }
+
+    /** Never listens on after the person has moved to something else. */
+    private fun watch() {
+        main.removeCallbacks(leave)
+        if (field()?.packageName?.toString() != app) main.postDelayed(leave, 1500)
+    }
+    private val leave = Runnable { if (bubble?.state == BubbleView.State.LISTEN && field()?.packageName?.toString() != app) hearing?.stop() }
+    private val quiet = Runnable { hearing?.stop() }
 
     private fun field(): AccessibilityNodeInfo? = try { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } catch (_: Exception) { null }
 
@@ -111,7 +120,7 @@ class BubbleService : AccessibilityService() {
         windowManager.updateViewLayout(b, place)
     }
 
-    private fun rest() { turn++; hearing = null; set(BubbleView.State.REST); main.removeCallbacks(look); main.postDelayed(look, 200) }
+    private fun rest() { turn++; main.removeCallbacks(quiet); main.removeCallbacks(leave); hearing = null; set(BubbleView.State.REST); main.removeCallbacks(look); main.postDelayed(look, 200) }
     private fun say(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     private fun settings(): JSONObject = try { JSONObject(File(filesDir, "cadence.json").readText()) } catch (_: Exception) { JSONObject() }
@@ -126,8 +135,9 @@ class BubbleService : AccessibilityService() {
         if (how == "gemini" && s.optString("key").isEmpty()) { say("Add your Gemini key in Cadence first."); return }
         val mine = ++turn
         set(BubbleView.State.LISTEN)
+        main.removeCallbacks(quiet); if (how != "gemini") main.postDelayed(quiet, 45_000)
         hearing = Hearing(this, object : Hearing.Events {
-            override fun words(text: String, live: String) {}
+            override fun words(text: String, live: String) { main.removeCallbacks(quiet); main.postDelayed(quiet, 45_000) }
             override fun level(value: Float) { bubble?.level(value) }
             override fun failed(message: String) { if (mine == turn) { say(message); rest() } }
             override fun done(text: String?, wav: String?, seconds: Double) {
@@ -172,6 +182,8 @@ class BubbleService : AccessibilityService() {
 
     // ---- Writing into the text box ----
     private fun write(text: String) {
+        val here = field()
+        if (here == null || here.isPassword || here.packageName?.toString() != app) { keep(text); say("You moved on, so Cadence copied it. Paste it anywhere."); return }
         // Android 13 and later: type exactly as a keyboard would.
         if (Build.VERSION.SDK_INT >= 33) {
             val line = inputMethod?.currentInputConnection
@@ -192,9 +204,11 @@ class BubbleService : AccessibilityService() {
                 return
             }
         }
-        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Cadence", text))
+        keep(text)
         if (f?.performAction(AccessibilityNodeInfo.ACTION_PASTE) != true) say("Copied. Long press in the text box to paste.")
     }
+
+    private fun keep(text: String) = (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Cadence", text))
 
     private fun join(before: Char?, text: String) = if (before == null || before.isWhitespace() || before in "([{\"'“‘@#/") text else " $text"
 

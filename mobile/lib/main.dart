@@ -160,9 +160,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       ],
       if (ready) ...[
         const SizedBox(height: 22),
-        TextField(controller: trial, minLines: 1, maxLines: 4, decoration: const InputDecoration(hintText: 'Tap here to see the keyboard')),
+        TextField(controller: trial, minLines: 1, maxLines: 4, decoration: const InputDecoration(hintText: 'Try it: tap here, then the bubble')),
         const SizedBox(height: 6),
-        Text('The bubble shows up in other apps, above the keyboard. Tap it to talk, or hold it while you speak.', style: type(15, color: l.dim)),
+        Text('The bubble sits above your keyboard in every app. Tap it to talk and tap again to finish, or hold it while you speak.', style: type(15, color: l.dim)),
       ],
       if (all.isNotEmpty) ...[
         const SizedBox(height: 22),
