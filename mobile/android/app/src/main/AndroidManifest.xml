@@ -50,6 +50,10 @@
     </application>
 
     <queries>
+        <!-- To go back to the usual keyboard after the text is in. -->
+        <intent>
+            <action android:name="android.view.InputMethod" />
+        </intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
