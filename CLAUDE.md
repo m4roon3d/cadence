@@ -1,0 +1,14 @@
+# Cadence
+
+Voice dictation. `mobile/` is the Flutter app (Android now, iPhone later).
+
+- Cleanup must never change meaning. When unsure, leave the words alone, and add a test for every fix.
+- Say honestly where audio goes for each way of listening.
+- Marigold is only for the microphone and recording. The Myna is the logo.
+- The bubble must never appear on password boxes or keep what is on screen.
+- Shared logic goes in Dart so the iPhone version can use it.
+
+## Ship
+target: android-apk
+merge: on-"Merge"
+checks: cd mobile && flutter analyze && flutter test

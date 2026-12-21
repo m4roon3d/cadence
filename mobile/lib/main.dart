@@ -1,0 +1,304 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'brain.dart';
+import 'cleanup.dart';
+import 'look.dart';
+import 'phone.dart';
+import 'record.dart';
+import 'settings.dart';
+import 'store.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(CadenceApp(Store(await Phone.it.dir()).load()));
+}
+
+/// Runs behind the bubble, with no screen of its own.
+@pragma('vm:entry-point')
+void bubbleMain() {
+  WidgetsFlutterBinding.ensureInitialized();
+  const c = MethodChannel('cadence/brain');
+  c.setMethodCallHandler((call) async {
+    if (call.method != 'finish') throw MissingPluginException();
+    final a = call.arguments as Map;
+    final f = await finish(Store('${a['dir']}').load(), raw: a['raw'] as String?, wav: a['wav'] as String?, secs: (a['secs'] as num).toDouble(), app: '${a['app'] ?? ''}');
+    return {'text': f.text, 'note': f.note};
+  });
+  c.invokeMethod('ready');
+}
+
+class CadenceApp extends StatefulWidget {
+  const CadenceApp(this.store, {super.key});
+  final Store store;
+  @override
+  State<CadenceApp> createState() => _CadenceAppState();
+}
+
+class _CadenceAppState extends State<CadenceApp> {
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'Cadence', debugShowCheckedModeBanner: false, theme: themeFor(Brightness.light), darkTheme: themeFor(Brightness.dark),
+        themeMode: switch (widget.store.theme) { 'light' => ThemeMode.light, 'dark' => ThemeMode.dark, _ => ThemeMode.system },
+        home: Home(widget.store, () => setState(() {})),
+      );
+}
+
+class Home extends StatefulWidget {
+  const Home(this.store, this.changed, {super.key});
+  final Store store;
+  final VoidCallback changed;
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> with WidgetsBindingObserver {
+  int tab = 0;
+  Map<String, bool> status = {};
+  bool snips = false, busy = false;
+  String find = '';
+  final term = TextEditingController(), heard = TextEditingController(), cue = TextEditingController(), body = TextEditingController(), trial = TextEditingController();
+  Store get s => widget.store;
+
+  @override
+  void initState() { super.initState(); WidgetsBinding.instance.addObserver(this); refresh(); }
+  @override
+  void dispose() { WidgetsBinding.instance.removeObserver(this); for (final c in [term, heard, cue, body, trial]) { c.dispose(); } super.dispose(); }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) refresh(); }
+
+  Future<void> refresh() async {
+    s.load();
+    status = await Phone.it.status();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> talk() async {
+    if (!(status['mic'] ?? false) && !await Phone.it.askMic()) {
+      if (mounted) say(context, 'Cadence needs the microphone. Turn it on under Permissions.');
+      await Phone.it.openApp();
+      return;
+    }
+    if (!mounted) return;
+    if (s.engine == 'gemini' && s.key.isEmpty) { say(context, 'Add your Gemini key first.'); settings(); return; }
+    final f = await Navigator.of(context).push<Finished>(PageRouteBuilder(transitionDuration: const Duration(milliseconds: 220), pageBuilder: (_, _, _) => RecordScreen(s), transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child)));
+    await refresh();
+    if (f == null || !mounted) return;
+    if (f.text.isNotEmpty) await Clipboard.setData(ClipboardData(text: f.text));
+    if (!mounted) return;
+    say(context, f.note.isNotEmpty ? f.note : 'Copied. Paste it anywhere.');
+    if (f.text.isNotEmpty) open(f.entry!);
+  }
+
+  void settings() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsScreen(s, status, () { widget.changed(); setState(() {}); }))).then((_) => refresh());
+
+  Future<void> open(Entry e) async {
+    await showModalBottomSheet<void>(context: context, isScrollControlled: true, useSafeArea: true, backgroundColor: Look.of(context).bg, showDragHandle: true, builder: (_) => EntrySheet(s, e));
+    await refresh();
+  }
+
+  Future<void> retry(Entry e) async {
+    if (s.key.isEmpty) { say(context, 'Add your Gemini key first.'); settings(); return; }
+    setState(() => busy = true);
+    final f = await finish(s, wav: e.wav, secs: e.secs, app: e.app, place: e.place, id: e.id);
+    busy = false;
+    await refresh();
+    if (mounted) say(context, f.text.isEmpty ? f.note : 'Written down.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: (l.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: l.raise),
+      child: Scaffold(
+        body: SafeArea(bottom: false, child: ListView(
+          key: PageStorageKey(tab), padding: const EdgeInsets.fromLTRB(20, 8, 12, 140),
+          children: [
+            Row(children: [
+              Myna(size: 34, body: l.text, hole: l.bg, pupil: ink), const SizedBox(width: 9),
+              Expanded(child: Text('Cadence', style: type(22, w: 700, wide: 116, height: 1.2))),
+              IconButton(tooltip: 'Settings', onPressed: settings, icon: const Icon(Icons.settings_outlined)),
+            ]),
+            Padding(padding: const EdgeInsets.only(right: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: tab == 0 ? dictate(l) : wordsTab(l))),
+          ],
+        )),
+        floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
+        floatingActionButton: Semantics(
+          button: true, label: 'Start dictating',
+          child: SizedBox.square(dimension: 78, child: FloatingActionButton(onPressed: talk, backgroundColor: marigold, foregroundColor: ink, elevation: 3, shape: const CircleBorder(), child: const Icon(Icons.mic_none_rounded, size: 36))),
+        ),
+        bottomNavigationBar: Container(
+          decoration: BoxDecoration(color: l.raise, border: Border(top: BorderSide(color: l.line))),
+          child: SafeArea(child: SizedBox(height: 64, child: Row(children: [navItem(0, 'Dictate', Icons.graphic_eq_rounded, l), const SizedBox(width: 96), navItem(1, 'Words', Icons.menu_book_rounded, l)]))),
+        ),
+      ),
+    );
+  }
+
+  Widget navItem(int i, String name, IconData icon, Look l) => Expanded(
+        child: Semantics(
+          selected: tab == i, button: true,
+          child: InkResponse(onTap: () => setState(() => tab = i), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(icon, color: tab == i ? l.text : l.dim), Text(name, style: type(14, w: tab == i ? 650 : 520, color: tab == i ? l.text : l.dim, height: 1.3))])),
+        ),
+      );
+
+  // ---- Dictate ----
+  List<Widget> dictate(Look l) {
+    final all = s.history, list = find.isEmpty ? all : all.where((e) => '${e.text} ${e.raw}'.toLowerCase().contains(find.toLowerCase())).toList();
+    final ready = (status['mic'] ?? true) && (status['bubble'] ?? true);
+    final week = all.where((e) => DateTime.now().difference(e.at).inDays < 7).fold(0, (n, e) => n + e.words);
+    String? day;
+    return [
+      const SizedBox(height: 8),
+      Choice(places, s.place, (v) => setState(() => s.set('place', v))),
+      if (!ready) setup(l),
+      if (all.isEmpty) ...[
+        const SizedBox(height: 34),
+        Text('Tap the microphone and talk.', style: title(33)), const SizedBox(height: 12),
+        Text('Cadence drops the ums, follows your corrections and hands back clean writing.', style: type(18, color: l.dim)),
+      ],
+      if (ready) ...[
+        const SizedBox(height: 22),
+        TextField(controller: trial, minLines: 1, maxLines: 4, decoration: const InputDecoration(hintText: 'Tap here to see the keyboard')),
+        const SizedBox(height: 6),
+        Text('The bubble shows up in other apps, above the keyboard. Tap it to talk, or hold it while you speak.', style: type(15, color: l.dim)),
+      ],
+      if (all.isNotEmpty) ...[
+        const SizedBox(height: 22),
+        Text.rich(TextSpan(children: [TextSpan(text: '$week words', style: type(17, w: 650)), const TextSpan(text: ' in the last seven days')])),
+        if (all.length > 6) Padding(padding: const EdgeInsets.only(top: 14), child: TextField(onChanged: (v) => setState(() => find = v), decoration: const InputDecoration(hintText: 'Search what you’ve said', prefixIcon: Icon(Icons.search_rounded)))),
+      ],
+      for (final e in list.take(200)) ...[
+        if (day != (day = dayName(e.at))) Padding(padding: const EdgeInsets.only(top: 24, bottom: 4), child: Text(day!, style: type(15, w: 550, color: l.dim))),
+        e.failed.isEmpty ? row(e, l) : lost(e, l),
+      ],
+      if (list.isEmpty && find.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 20), child: Text('Nothing matches “$find”.', style: type(17, color: l.dim))),
+    ];
+  }
+
+  Widget row(Entry e, Look l) => Container(
+        decoration: BoxDecoration(border: Border(top: BorderSide(color: l.line))),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: InkWell(onTap: () => open(e), child: Padding(padding: const EdgeInsets.symmetric(vertical: 13), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(e.text, maxLines: 3, overflow: TextOverflow.ellipsis), const SizedBox(height: 4), Text('${TimeOfDay.fromDateTime(e.at).format(context)}, ${places[e.place]?.toLowerCase() ?? ''}', style: type(14, color: l.dim))])))),
+          IconButton(tooltip: 'Copy', icon: Icon(Icons.copy_rounded, size: 21, color: l.dim), onPressed: () { Clipboard.setData(ClipboardData(text: e.text)); say(context, 'Copied.'); }),
+        ]),
+      );
+
+  Widget lost(Entry e, Look l) => Container(
+        decoration: BoxDecoration(border: Border(top: BorderSide(color: l.line))), padding: const EdgeInsets.symmetric(vertical: 13),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('This one wasn’t written down.'), Text(e.failed, style: type(15, color: l.dim)), const SizedBox(height: 10),
+          Wrap(spacing: 8, children: [Pill(busy ? 'Working' : 'Try again', busy ? null : () => retry(e), icon: Icons.refresh_rounded), Pill('Delete', () { setState(() => s.remove(e)); })]),
+        ]),
+      );
+
+  // ---- Setting up ----
+  Widget setup(Look l) {
+    final mic = status['mic'] ?? false;
+    return Container(
+      margin: const EdgeInsets.only(top: 18), padding: const EdgeInsets.all(18), decoration: BoxDecoration(color: l.sunk, borderRadius: BorderRadius.circular(22)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(mic ? 'Talk in any app' : 'Let Cadence hear you', style: title(23)), const SizedBox(height: 8),
+        if (!mic) ...[
+          const Text('The microphone is on only while you’re recording. The screen or the bubble always shows it.'), const SizedBox(height: 14),
+          Pill('Allow microphone', () async { if (!await Phone.it.askMic()) await Phone.it.openApp(); await refresh(); }, icon: Icons.mic_none_rounded, solid: true),
+        ] else ...[
+          const Text('A small bubble can sit above your keyboard and type what you say, in WhatsApp, Gmail or anywhere else.'), const SizedBox(height: 10),
+          Text('To do that, Android asks you to turn on Cadence under Accessibility. Cadence uses it to find the text box you’re in and write into it. It doesn’t store or send what’s on your screen, and it stays away from password boxes.', style: type(16, color: l.dim)), const SizedBox(height: 14),
+          Wrap(spacing: 8, runSpacing: 8, children: [Pill('I agree, turn it on', Phone.it.openBubble, solid: true), Pill('App info', Phone.it.openApp)]), const SizedBox(height: 14),
+          Text('Greyed out or “restricted”? Tap App info, then the three dots at the top, then Allow restricted settings. Android does this for apps installed outside the Play Store.', style: type(15, color: l.dim)),
+        ],
+      ]),
+    );
+  }
+
+  // ---- Words ----
+  List<Widget> wordsTab(Look l) {
+    final w = s.words, n = s.snippets;
+    Widget line(String a, String b, VoidCallback gone) => Container(
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: l.line))), padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(a), if (b.isNotEmpty) Text(b, maxLines: 2, overflow: TextOverflow.ellipsis, style: type(15, color: l.dim))])), IconButton(tooltip: 'Remove $a', onPressed: () => setState(gone), icon: Icon(Icons.close_rounded, color: l.dim))]),
+        );
+    return [
+      const SizedBox(height: 14), Text('Words', style: title(33)), const SizedBox(height: 14),
+      Choice(const {'words': 'Spellings', 'snips': 'Snippets'}, snips ? 'snips' : 'words', (v) => setState(() => snips = v == 'snips')), const SizedBox(height: 16),
+      if (!snips) ...[
+        TextField(controller: term, decoration: const InputDecoration(labelText: 'Write it like this', hintText: 'Supabase')), const SizedBox(height: 10),
+        TextField(controller: heard, decoration: const InputDecoration(labelText: 'When Cadence hears (optional)', hintText: 'super base')), const SizedBox(height: 10),
+        Pill('Add word', () { if (term.text.trim().isEmpty) return; setState(() => s.addWord(Word(term.text.trim(), heard.text.trim()))); term.clear(); heard.clear(); }, solid: true), const SizedBox(height: 16),
+        if (w.isEmpty) Text('Add names, products and jargon Cadence should spell your way.', style: type(17, color: l.dim)),
+        for (var i = 0; i < w.length; i++) line(w[i].term, w[i].heard.isEmpty ? '' : 'heard as “${w[i].heard}”', () => s.removeWord(i)),
+      ] else ...[
+        TextField(controller: cue, decoration: const InputDecoration(labelText: 'When you say', hintText: 'my calendar link')), const SizedBox(height: 10),
+        TextField(controller: body, minLines: 2, maxLines: 6, decoration: const InputDecoration(labelText: 'Write this', hintText: 'https://cal.com/you/30min')), const SizedBox(height: 10),
+        Pill('Add snippet', () { if (cue.text.trim().isEmpty || body.text.trim().isEmpty) return; setState(() => s.addSnippet(Snippet(cue.text.trim(), body.text))); cue.clear(); body.clear(); }, solid: true), const SizedBox(height: 16),
+        if (n.isEmpty) Text('Links, addresses, sign-offs: anything you type often. Say the cue and the full text appears.', style: type(17, color: l.dim)),
+        for (var i = 0; i < n.length; i++) line('“${n[i].cue}”', n[i].text, () => s.removeSnippet(i)),
+      ],
+    ];
+  }
+}
+
+String dayName(DateTime d) {
+  final n = DateTime.now(), days = DateTime(n.year, n.month, n.day).difference(DateTime(d.year, d.month, d.day)).inHours;
+  if (days < 12) return 'Today';
+  if (days < 36) return 'Yesterday';
+  const m = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  return '${d.day} ${m[d.month - 1]}${d.year == n.year ? '' : ' ${d.year}'}';
+}
+
+class EntrySheet extends StatefulWidget {
+  const EntrySheet(this.store, this.entry, {super.key});
+  final Store store;
+  final Entry entry;
+  @override
+  State<EntrySheet> createState() => _EntrySheetState();
+}
+
+class _EntrySheetState extends State<EntrySheet> {
+  late final edit = TextEditingController(text: widget.entry.text);
+  bool working = false, gone = false;
+
+  @override
+  void dispose() {
+    if (!gone && widget.store.save && edit.text.trim().isNotEmpty && edit.text != widget.entry.text) widget.store.put(widget.entry..text = edit.text);
+    edit.dispose();
+    super.dispose();
+  }
+
+  Future<void> change(String how) async {
+    setState(() => working = true);
+    try {
+      final t = await rewrite(widget.store, edit.text, how);
+      if (mounted) edit.text = t;
+    } on AiError catch (e) {
+      if (mounted) say(context, e.message);
+    }
+    if (mounted) setState(() => working = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = Look.of(context), e = widget.entry;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(22, 0, 22, 24 + MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: edit, maxLines: null, style: type(21, height: 1.45), decoration: const InputDecoration(filled: false, contentPadding: EdgeInsets.zero, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none)),
+          const SizedBox(height: 18),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            Pill('Copy', () { Clipboard.setData(ClipboardData(text: edit.text)); Navigator.pop(context); say(context, 'Copied. Paste it anywhere.'); }, icon: Icons.copy_rounded, solid: true),
+            Pill('Share', () => Phone.it.share(edit.text), icon: Icons.share_outlined),
+            Pill('Delete', () { gone = true; widget.store.remove(e); Navigator.pop(context); }, color: l.bad),
+          ]),
+          if (widget.store.key.isNotEmpty) ...[
+            const SizedBox(height: 20), Text(working ? 'Asking Gemini' : 'Change it with Gemini', style: type(15, w: 550, color: l.dim)), const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [for (final o in const {'Shorter': 'Make it about half as long without losing any fact.', 'Friendlier': 'Make it warmer and more personal, without gushing.', 'Formal': 'Make it professional.', 'Bullets': 'Turn it into a short bulleted list.', 'In English': 'Translate it into natural English.', 'In Kannada': 'Translate it into natural, everyday Kannada in Kannada script.', 'In Hindi': 'Translate it into natural, everyday Hindi in Devanagari script.'}.entries) Pill(o.key, working ? null : () => change(o.value))]),
+          ],
+          if (e.raw.isNotEmpty && e.raw != e.text) ...[const SizedBox(height: 22), Text('What you said', style: type(15, w: 550, color: l.dim)), const SizedBox(height: 4), Text(e.raw, style: type(16, color: l.dim))],
+        ]),
+      ),
+    );
+  }
+}

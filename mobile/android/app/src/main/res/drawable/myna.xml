@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Myna. The middle 512 units are what a launcher shows. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="768" android:viewportHeight="768">
+<group android:translateX="154" android:translateY="160" android:scaleX="0.88" android:scaleY="0.88">
+<path android:pathData="M388,196C388,338 306,416 186,416H86a14,14 0 0,1 -8,-25c62,-42 90,-108 94,-195a108,108 0 0,1 216,0z" android:fillColor="#24122F" />
+<path android:pathData="M394,168l54,26a8,8 0 0,1 0,14l-54,26z" android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="14" android:strokeLineJoin="round" />
+<path android:pathData="M271,184a33,33 0 1,0 66,0a33,33 0 1,0 -66,0z" android:fillColor="#FFFFFF" />
+<path android:pathData="M297,184a15,15 0 1,0 30,0a15,15 0 1,0 -30,0z" android:fillColor="#24122F" />
+<path android:pathData="M202,312.0a12.0,12.0 0 0,1 24,0v32a12.0,12.0 0 0,1 -24,0zM242,280.0a12.0,12.0 0 0,1 24,0v80a12.0,12.0 0 0,1 -24,0zM282,302.0a12.0,12.0 0 0,1 24,0v36a12.0,12.0 0 0,1 -24,0z" android:fillColor="#FFB31A" />
+</group>
+</vector>
