@@ -31,7 +31,7 @@ B=$(echo "$W" | grep -oE "[0-9]+" | xargs | awk '{print int(($1+$3)/2), int(($2+
 adb shell input tap $B; shot 6-listening 1; adb shell am start -n $P/.MainActivity; shot 8-left 6
 adb shell input tap $((X*91/100)) $((Y*9/100)); sleep 3; adb shell input tap $KEY; shot 9-password 5
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2
-adb shell input tap $((X/2)) $((Y*26/100)); shot 10-own 5
+adb shell input tap $((X/2)) $((Y*23/100)); shot 10-own 5
 adb shell am broadcast -a $P.TRY --es raw "'it actually works really well'"; shot 11-ownwritten 5
 adb shell input keyevent BACK; sleep 2; adb shell input tap $((X/2)) $((Y*92/100)); shot 12-record 3
 adb logcat -d | grep -E "FATAL|E/.*cadence|BubbleService" | tail -30
