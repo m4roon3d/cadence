@@ -2,9 +2,13 @@ package dev.m4roon3d.cadence
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -42,9 +46,19 @@ class BubbleService : AccessibilityService() {
     private var app = ""
     private var turn = 0
     private val prefs by lazy { getSharedPreferences("bubble", MODE_PRIVATE) }
+    private var trial: BroadcastReceiver? = null
     private val look = Runnable { look() }
 
-    override fun onServiceConnected() { main.post(look) }
+    override fun onServiceConnected() {
+        main.post(look)
+        // Debug builds only: lets the emulator check hand over words without a voice.
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 && Build.VERSION.SDK_INT >= 33) {
+            val r = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) { val mine = ++turn; set(BubbleView.State.THINK); think(mine, i.getStringExtra("raw"), null, 3.0) }
+            }
+            registerReceiver(r, IntentFilter("dev.m4roon3d.cadence.TRY"), RECEIVER_EXPORTED); trial = r
+        }
+    }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) { main.removeCallbacks(look); main.postDelayed(look, 120) }
     override fun onInterrupt() {}
@@ -186,5 +200,5 @@ class BubbleService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean { shut(); return super.onUnbind(intent) }
     override fun onDestroy() { shut(); super.onDestroy() }
-    private fun shut() { main.removeCallbacksAndMessages(null); hearing?.cancel(); hearing = null; hide(); engine?.destroy(); engine = null; brain = null; ready = false }
+    private fun shut() { trial?.let { unregisterReceiver(it) }; trial = null; main.removeCallbacksAndMessages(null); hearing?.cancel(); hearing = null; hide(); engine?.destroy(); engine = null; brain = null; ready = false }
 }
