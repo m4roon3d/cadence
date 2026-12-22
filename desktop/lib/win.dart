@@ -26,13 +26,13 @@ class Win {
     if (h is HWND) SetForegroundWindow(h);
   }
 
-  static void _keys(List<(int, bool)> keys) {
+  static void _keys(List<(VIRTUAL_KEY, bool)> keys) {
     final input = calloc<INPUT>(keys.length);
     try {
       for (final (i, (vk, up)) in keys.indexed) {
         input[i].type = INPUT_KEYBOARD;
         input[i].ki.wVk = vk;
-        input[i].ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+        input[i].ki.dwFlags = up ? KEYEVENTF_KEYUP : KEYBD_EVENT_FLAGS(0);
       }
       SendInput(keys.length, input, sizeOf<INPUT>());
     } finally {
@@ -43,19 +43,20 @@ class Win {
   /// Lets go of any keys still held from the shortcut, then presses Ctrl+V.
   static void paste() => _keys([
         (VK_SHIFT, true), (VK_MENU, true), (VK_LWIN, true), (VK_RWIN, true), (VK_SPACE, true),
-        (VK_CONTROL, false), (0x56, false), (0x56, true), (VK_CONTROL, true),
+        (VK_CONTROL, false), (VIRTUAL_KEY(0x56), false), (VIRTUAL_KEY(0x56), true), (VK_CONTROL, true),
       ]);
 
   static (int, int) screen() => (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
 
   static void beep({bool start = true}) => MessageBeep(start ? MB_OK : MB_ICONASTERISK);
 
-  static ServerSocket? _lock;
+  /// Held open while Cadence runs; a second copy can't take the same port.
+  static ServerSocket? lock;
 
   /// False when Cadence is already running, so a second copy can step aside.
   static Future<bool> firstCopy() async {
     try {
-      _lock = await ServerSocket.bind(InternetAddress.loopbackIPv4, 47613);
+      lock = await ServerSocket.bind(InternetAddress.loopbackIPv4, 47613);
       return true;
     } on SocketException {
       return false;

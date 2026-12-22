@@ -35,10 +35,6 @@ jobs:
             [ -n "$d" ] && for f in $(ls "$d/lib/"*.dart 2>/dev/null | head -3); do echo "== $f"; grep -E "^export|^library" "$f" | head -20; done
             [ -n "$d" ] && grep -rhoE "^(final|const) [A-Za-z<> ]*[a-z][A-Za-z]+ = [A-Z][A-Za-z]+\.(instance|_?[a-z]+)|^class [A-Z][A-Za-z]+|^mixin [A-Z][A-Za-z]+" "$d/lib" | sort -u | head -40
           done
-          W=$(ls -d "$LOCALAPPDATA/Pub/Cache/hosted/pub.dev/win32-"* | tail -1)/lib
-          for n in "HWND GetForegroundWindow" "SetForegroundWindow(" "int SendInput\|SendInput(" "class INPUT\|final class INPUT" "wVk" "dwFlags" "int GetSystemMetrics\|GetSystemMetrics(" "MessageBeep(" "const VK_CONTROL\|VK_CONTROL =" "INPUT_KEYBOARD =" "KEYEVENTF_KEYUP =" "extension type HWND" "MB_OK =" "SM_CXSCREEN ="; do
-            echo "SIG $n :: $(grep -rh -m2 "$n" "$W" | head -2 | tr -s ' ' | cut -c1-220 | tr '\n' ' ')"
-          done
           set -e -o pipefail
           run flutter analyze --no-fatal-infos
           run flutter test
