@@ -208,6 +208,38 @@ void main() {
       expect(journaledToday(s), true);
     });
   });
+  group('offline mode', () {
+    test('Gemini is never called, dictation is tidied on the phone, and the keyboard hears on the phone', () async {
+      final real = generate;
+      var called = false;
+      generate = (s, system, parts, {schema}) async { called = true; return 'x'; };
+      addTearDown(() => generate = real);
+      final s = Store(dir.path).load()..set('key', 'k')..set('offline', true);
+      final f = await finish(s, raw: 'um so uh lets meet at three', app: 'x', style: 'friendly');
+      expect(called, false);
+      expect(f.text, isNotEmpty);
+      final about = await answer('about', {'dir': dir.path, 'app': 'x'});
+      expect([about['key'], about['engine']], [false, 'device']);
+      expect((await answer('summarise', {'dir': dir.path, 'text': 'long'}))['note'], contains('Offline mode'));
+      s.set('offline', false);
+      expect(s.load().engine, 'live');
+    });
+    test('a meeting is written out on the phone, with no recap', () async {
+      final s = Store(dir.path).load()..set('offline', true);
+      File('${dir.path}/o.aac').writeAsBytesSync(List.filled(3000, 1));
+      hearLocally = (s, path) async => ([const Line('', '0:00', 'We launch on Friday.'), const Line('', '0:04', 'Notes by tonight.')], '');
+      addTearDown(() => hearLocally = null);
+      s.putMeeting(Meeting(id: 'o', at: DateTime.now(), audio: '${dir.path}/o.aac', status: 'recorded'));
+      await writeUp(s, 'o');
+      final m = s.load().meeting('o')!;
+      expect([m.status, m.lines.length, m.points.length], ['done', 2, 0]);
+      expect(m.note, contains('on this phone'));
+      hearLocally = (s, path) async => (<Line>[], 'This language isn’t on the phone yet.');
+      s.putMeeting(m..lines = []..status = 'recorded');
+      await writeUp(s, 'o');
+      expect(s.load().meeting('o')!.note, contains('isn’t on the phone'));
+    });
+  });
   test('hashtags become tags', () {
     expect(hashtags('Idea for the app #Work #ideas, not#this'), ['work', 'ideas']);
     expect(Entry(id: '1', at: DateTime.now(), text: 'call back #family').tags, ['family']);

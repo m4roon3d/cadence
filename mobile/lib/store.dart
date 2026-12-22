@@ -171,7 +171,9 @@ class Store {
   bool _b(String k, bool d) => _m[k] is bool ? _m[k] as bool : d;
   List<Map<String, dynamic>> _list(String k) => (_m[k] is List ? _m[k] as List : const []).whereType<Map<String, dynamic>>().toList();
 
-  String get engine => _s('engine', 'live');
+  /// Offline mode: nothing leaves the phone. Speech is heard on the phone and Gemini is not used.
+  bool get offline => _m['offline'] == true;
+  String get engine => offline ? 'device' : _s('engine', 'live');
   String get lang => languages.containsKey(_s('lang', '')) ? _s('lang', '') : 'en-IN';
   String get key => _s('key', '');
   String get model => _s('model', 'gemini-3.5-flash-lite');

@@ -1,6 +1,8 @@
 // Everything that needs the phone itself. An iPhone version answers the same calls in Swift.
 import 'package:flutter/services.dart';
 
+import 'store.dart';
+
 class Phone {
   Phone._() {
     _c.setMethodCallHandler((call) async {
@@ -46,6 +48,15 @@ class Phone {
   }
   Future<void> remind(String id, DateTime at) => _c.invokeMethod('remind', {'id': id, 'at': at.millisecondsSinceEpoch});
   Future<void> unremind(String id) => _c.invokeMethod('unremind', {'id': id});
+  /// Offline mode: whether the language is on the phone: ready, download, pending or none.
+  Future<String> offlineLanguage(String lang) async => await _c.invokeMethod<String>('offlineLanguage', {'lang': lang}) ?? 'none';
+  Future<void> offlineDownload(String lang) => _c.invokeMethod('offlineDownload', {'lang': lang});
+  /// Writes out a recording on the phone. Returns its turns and, if it failed, why.
+  Future<(List<Line>, String)> hearFile(String path, String lang) async {
+    final m = await _c.invokeMapMethod<String, Object?>('hearFile', {'path': path, 'lang': lang});
+    final lines = [for (final l in (m?['lines'] as List? ?? []).whereType<Map>()) Line('', '${l['at'] ?? ''}', '${l['text'] ?? ''}')];
+    return (lines, '${m?['note'] ?? ''}');
+  }
   /// Sets the morning brief from what is saved as 'brief', or turns it off.
   Future<void> brief() => _c.invokeMethod('brief');
   Future<void> exactAlarms() => _c.invokeMethod('exactAlarms');

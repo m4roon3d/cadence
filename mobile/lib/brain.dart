@@ -106,6 +106,7 @@ Future<Map<String, dynamic>> _call(String key, String path, {Object? body, Durat
 Future<String> Function(Store s, String system, List<Object> parts, {Object? schema}) generate = _generate;
 
 Future<String> _generate(Store s, String system, List<Object> parts, {Object? schema}) async {
+  if (s.offline) throw const AiError('Offline mode is on, so Gemini isn’t used. Turn it off in Settings for this.');
   // Debug builds only, for the emulator walk: a stand-in that is obviously not Gemini.
   if (kDebugMode && s.key == 'try' && schema != null) return jsonEncode(_fake(schema));
   if (kDebugMode && s.key == 'try') return 'TEST REPLY (${_style.entries.where((e) => system.contains(e.value)).map((e) => styles[e.key]).join()}): Could we please meet at 3 pm tomorrow?';
@@ -149,7 +150,7 @@ Future<(String, String)> _hear(Store s, String wav, String place, String style, 
 
 /// Writes [heard] in a style. "As I said it" never leaves the phone.
 Future<String> compose(Store s, String heard, {required String place, required String style, String reply = ''}) async {
-  if (style == 'said' || s.key.isEmpty) return tidy(s, heard, place);
+  if (style == 'said' || s.key.isEmpty || s.offline) return tidy(s, heard, place);
   final out = await generate(s, '${styleBrief(s, place, style, heard: heard, reply: reply)}\nReturn only the finished text.', [{'text': '<said>\n$heard\n</said>'}]).timeout(const Duration(seconds: 20), onTimeout: () => throw const AiError('Gemini didn’t answer in time.'));
   return out.trim();
 }
@@ -200,7 +201,7 @@ Future<Map<String, Object?>> answer(String method, Map a) async {
   final s = Store('${a['dir']}').load(), app = '${a['app'] ?? ''}', place = placeFor(app), style = a['style'] as String?;
   switch (method) {
     case 'about':
-      return {'style': s.style(app, place), 'key': s.key.isNotEmpty, 'engine': s.engine, 'lang': s.lang, 'back': s.back, 'styles': s.allStyles.keys.toList(), 'names': s.allStyles.values.toList(), 'reply': s.reply, 'bias': [...s.words.map((w) => w.term), ...s.people].take(100).toList()};
+      return {'style': s.style(app, place), 'key': s.key.isNotEmpty && !s.offline, 'engine': s.engine, 'lang': s.lang, 'back': s.back, 'styles': s.allStyles.keys.toList(), 'names': s.allStyles.values.toList(), 'reply': s.reply, 'bias': [...s.words.map((w) => w.term), ...s.people].take(100).toList()};
     case 'finish':
       final f = await finish(s, raw: a['raw'] as String?, wav: a['wav'] as String?, secs: (a['secs'] as num? ?? 0).toDouble(), app: app, style: style, keep: a['keep'] != false, private: a['private'] == true, reply: '${a['reply'] ?? ''}');
       return {'text': f.text, 'note': f.note, 'heard': f.entry?.raw ?? ''};
@@ -356,12 +357,25 @@ List<Line> parseTurns(String text) {
   return out;
 }
 
+/// Offline mode: writes out a recording on the phone. Set by the app; there are no speakers or recap.
+Future<(List<Line>, String)> Function(Store s, String path)? hearLocally;
+
 Future<void> writeUp(Store s, String id) async {
   if (!_busy.add(id)) return;
   try {
     final first = s.load().meeting(id);
     if (first == null) return;
     var m = first;
+    if (s.offline) {
+      s.putMeeting(m..status = 'working'..note = '');
+      final hear = hearLocally;
+      final (lines, note) = hear == null ? (<Line>[], 'Offline writing-out isn’t available here.') : await hear(s, m.audio);
+      final latest = s.load().meeting(id) ?? m;
+      s.putMeeting(lines.isEmpty
+          ? (latest..status = 'failed'..note = note.isEmpty ? 'No speech was found in this recording.' : note)
+          : (latest..lines = lines..status = 'done'..note = 'Written out on this phone. Speaker names, the summary and minutes need Gemini, which offline mode leaves off.'));
+      return;
+    }
     if (s.key.isEmpty) {
       s.putMeeting(m..status = 'failed'..note = 'Add your Gemini key in Settings, then try again. The recording is kept.');
       return;

@@ -91,7 +91,7 @@ class MeetingsPaneState extends State<MeetingsPane> {
   }
 
   Future<void> record() async {
-    if (s.key.isEmpty) { say(context, 'Meetings need your Gemini key to be written up. Add it first.'); widget.settings(); return; }
+    if (s.key.isEmpty && !s.offline) { say(context, 'Meetings need your Gemini key to be written up. Add it first.'); widget.settings(); return; }
     if (!await Phone.it.askMic()) { if (mounted) say(context, 'Cadence needs the microphone to record.'); return; }
     await Phone.it.askNotify();
     final dir = await Phone.it.dir(), id = DateTime.now().microsecondsSinceEpoch.toRadixString(36), audio = '$dir/meetings/$id.aac';
@@ -110,7 +110,7 @@ class MeetingsPaneState extends State<MeetingsPane> {
   }
 
   Future<void> import() async {
-    if (s.key.isEmpty) { say(context, 'Add your Gemini key first, so Cadence can write it up.'); widget.settings(); return; }
+    if (s.key.isEmpty && !s.offline) { say(context, 'Add your Gemini key first, so Cadence can write it up.'); widget.settings(); return; }
     final a = await Phone.it.importAudio();
     if (a == null || !mounted) return;
     final m = await bringIn(s, a, changed: () { if (mounted) setState(() {}); });
@@ -158,7 +158,7 @@ class MeetingsPaneState extends State<MeetingsPane> {
         Text('Or share a WhatsApp voice note to Cadence to read it instead of listening.', style: type(14, color: l.dim)),
         if (!widget.calendar) Padding(padding: const EdgeInsets.only(top: 8), child: Align(alignment: Alignment.centerLeft, child: Pill('Name meetings from my calendar', () async { await Phone.it.askCalendar(); if (mounted) setState(() {}); }, icon: Icons.event_outlined))),
         const SizedBox(height: 8),
-        Text('The recording goes to Gemini with your key, and is removed from Gemini once it’s written up. Ask people before you record them.', style: type(14, color: l.dim)),
+        Text(s.offline ? 'Offline mode: the phone writes out recordings itself. Nothing leaves it, but there are no speaker names, summaries or minutes. Ask people before you record them.' : 'The recording goes to Gemini with your key, and is removed from Gemini once it’s written up. Ask people before you record them.', style: type(14, color: l.dim)),
       ],
       if (list.any((m) => m.status == 'done')) ...[
         const SizedBox(height: 16),
