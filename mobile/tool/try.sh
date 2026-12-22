@@ -65,6 +65,7 @@ press Summarise; shot 25-summary 6
 echo "READ $(adb shell cmd package query-activities -a android.intent.action.PROCESS_TEXT -t text/plain | grep -c 'dev.m4roon3d.cadence')"
 # ---- Voice notes and imported audio ----
 if command -v ffmpeg >/dev/null; then
+  adb shell pm grant $P android.permission.READ_MEDIA_AUDIO
   ffmpeg -loglevel error -f lavfi -i "sine=frequency=330:duration=6" -c:a libopus /tmp/note.ogg -y && adb push /tmp/note.ogg /sdcard/Music/note.ogg >/dev/null
   ffmpeg -loglevel error -f lavfi -i "sine=frequency=330:duration=8" -c:a aac /tmp/call.m4a -y && adb push /tmp/call.m4a /sdcard/Music/call.m4a >/dev/null
   for f in note.ogg call.m4a; do adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/$f >/dev/null; done; sleep 4
@@ -74,6 +75,7 @@ if command -v ffmpeg >/dev/null; then
     echo "SHARE $f id=$ID"
     adb shell am start -n $P/.MainActivity -a android.intent.action.SEND -t $T --eu android.intent.extra.STREAM content://media/external/audio/media/$ID --grant-read-uri-permission; shot 26-$f 8
   done
+  adb logcat -d -s CadenceImport | tail -4 | sed "s/^/IMPLOG /"
   echo "IMPORTS $(adb shell run-as $P cat files/cadence.json | grep -o '"kind":"[a-z]*","mime":"[a-z/]*"' | tr '\n' ' ')"
   adb shell input keyevent BACK
 fi

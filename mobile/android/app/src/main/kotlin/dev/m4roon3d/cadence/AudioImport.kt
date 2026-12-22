@@ -7,6 +7,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -40,7 +41,7 @@ object AudioImport {
             }
         }
         mapOf("audio" to file.path, "mime" to mime, "secs" to secs, "name" to name.substringBeforeLast('.'))
-    } catch (_: Exception) { null }
+    } catch (e: Exception) { Log.w("CadenceImport", "couldn't bring in $uri", e); null }
 
     private fun seconds(path: String): Double = try {
         MediaMetadataRetriever().run { setDataSource(path); val d = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toDoubleOrNull() ?: 0.0; release(); d / 1000.0 }
