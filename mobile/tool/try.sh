@@ -59,7 +59,7 @@ adb shell dumpsys activity services $P | grep -c MeetingService | sed 's/^/MEETS
 adb shell input tap $((X*82/100)) $((Y*25/100)); shot 20-meetings 10
 echo "MEETING $(adb shell run-as $P cat files/cadence.json | grep -o '"meetings":\[{[^]]*' | grep -o '"title":"[^"]*"\|"status":"[a-z]*"' | tr '\n' ' ')"
 adb shell am start -n $P/.MainActivity -a dev.m4roon3d.cadence.TODOS; sleep 4; adb shell input tap $((X/2)) $((Y*21/100)); sleep 1; adb shell input text "Stretch%sin%s1%sminute"; adb shell input keyevent 66; shot 22-todos 3
-sleep 70; adb shell cmd statusbar expand-notifications; shot 23-reminder 3; adb shell cmd statusbar collapse
+sleep 50; adb shell cmd statusbar expand-notifications; shot 23-reminder 3; echo "REMINDER $(adb shell dumpsys notification --noredact | grep -c 'android.title=String (Stretch)')"; adb shell cmd statusbar collapse
 adb shell am start -n $P/.ReadActivity -a android.intent.action.PROCESS_TEXT -t text/plain --es android.intent.extra.PROCESS_TEXT "'Hi team, the launch moves to Friday because the payments review is not done. Please send your notes by Thursday evening.'"; shot 24-read 5
 press Summarise; shot 25-summary 6
 echo "READ $(adb shell cmd package query-activities -a android.intent.action.PROCESS_TEXT -t text/plain | grep -c 'dev.m4roon3d.cadence')"
