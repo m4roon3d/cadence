@@ -3,6 +3,7 @@ package dev.m4roon3d.cadence
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -68,6 +69,12 @@ class VoiceKeyboard : InputMethodService() {
     private var styles = listOf("fix", "friendly", "professional", "english", "said")
     private var names = listOf("Fix my English", "Friendly", "Professional", "In English", "As I said it")
     private var style = "fix"
+    private var bias = listOf<String>()
+    private var shared = "" // a message shared to Cadence to reply to
+    private var copied = "" // a message on the clipboard
+    private var replying = false
+    private var held = false // talking while the microphone is held
+    private val reply get() = if (replying) shared.ifEmpty { copied } else ""
 
     // What is being written.
     private var heard = ""
@@ -114,7 +121,13 @@ class VoiceKeyboard : InputMethodService() {
         }
     }
 
-    override fun onCreateInputView(): View = FrameLayout(this).also {
+    override fun onCreateInputView(): View = object : FrameLayout(this) {
+        // The microphone button is gone by the time the finger lifts, so the whole keyboard watches for it.
+        override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+            if (held && (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL)) { held = false; hearing?.stop() }
+            return super.dispatchTouchEvent(e)
+        }
+    }.also {
         root = it
         it.setOnApplyWindowInsetsListener { v, w ->
             val b = if (Build.VERSION.SDK_INT >= 30) w.getInsets(WindowInsets.Type.navigationBars()).bottom else @Suppress("DEPRECATION") w.systemWindowInsetBottom
@@ -138,8 +151,16 @@ class VoiceKeyboard : InputMethodService() {
         val password = (kind == InputType.TYPE_CLASS_TEXT && sort in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) || (kind == InputType.TYPE_CLASS_NUMBER && sort == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
         secret = info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
         if (password) { stopHearing(); go(Step.OFF) } else if (step == Step.OFF || !restarting) { if (step != Step.PREVIEW && step != Step.THINK && step != Step.LISTEN) go(Step.REST) }
+        copied = clip(); if (shared.isEmpty() && copied.isEmpty()) replying = false
         learn()
     }
+
+    /** A message copied in the last ten minutes, to offer as something to reply to. The keyboard in use may read the clipboard. */
+    private fun clip(): String = try {
+        val c = getSystemService(ClipboardManager::class.java).primaryClip
+        val fresh = c != null && System.currentTimeMillis() - c.description.timestamp < 10 * 60_000
+        if (!fresh || c!!.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) "" else c.getItemAt(0)?.coerceToText(this)?.toString()?.trim()?.take(4000) ?: ""
+    } catch (_: Exception) { "" }
 
     override fun onFinishInputView(finishing: Boolean) {
         // Never listen when the keyboard is out of sight.
@@ -153,6 +174,10 @@ class VoiceKeyboard : InputMethodService() {
         if (m == null) return@ask
         hasKey = m["key"] == true; engine = m["engine"] as? String ?: "live"; lang = m["lang"] as? String ?: "en-IN"; goBack = m["back"] != false
         styles = (m["styles"] as? List<*>)?.map { "$it" } ?: styles; names = (m["names"] as? List<*>)?.map { "$it" } ?: names
+        bias = (m["bias"] as? List<*>)?.map { "$it" } ?: bias
+        val was = shared; shared = m["reply"] as? String ?: ""
+        if (shared.isNotEmpty() && shared != was && step == Step.REST) replying = true
+        if (shared.isEmpty() && was.isNotEmpty() && copied.isEmpty()) replying = false
         if (step == Step.REST || step == Step.OFF) { style = m["style"] as? String ?: style; draw() }
     }
 
@@ -171,27 +196,28 @@ class VoiceKeyboard : InputMethodService() {
     }
 
     // ---- Talking ----
-    private fun talk() {
+    private fun talk(hold: Boolean = false) {
+        held = false
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { note = "Allow the microphone in Cadence first."; draw(); openApp(); return }
         if (engine == "gemini" && !hasKey) { note = "Add your Gemini key in Cadence first."; draw(); return }
         val keepStyle = style; forget(); style = keepStyle
         val mine = turn
-        go(Step.LISTEN)
+        go(Step.LISTEN); held = hold
         hearing = Hearing(this, object : Hearing.Events {
             override fun words(text: String, live: String) { if (mine == turn) words?.let { it.text = "$text $live".trim().ifEmpty { "Listening" }; (it.parent as? ScrollView)?.post { (it.parent as? ScrollView)?.fullScroll(View.FOCUS_DOWN) } } }
             override fun level(value: Float) { wave?.add(value) }
-            override fun failed(message: String) { if (mine == turn) { hearing = null; note = message; go(Step.REST) } }
+            override fun failed(message: String) { if (mine == turn) { hearing = null; held = false; note = message; go(Step.REST) } }
             override fun done(text: String?, wav: String?, seconds: Double) {
                 if (mine != turn) return
-                hearing = null
+                hearing = null; held = false
                 if (wav == null && text.isNullOrBlank()) { note = "Cadence didn't hear any words."; go(Step.REST) } else write(text, wav, seconds)
             }
-        }).also { it.start(engine, lang) }
+        }).also { it.start(engine, lang, bias) }
     }
 
     private fun write(raw: String?, wav: String?, secs: Double) {
         val mine = ++turn; val how = style; seconds = secs; heard = raw ?: ""; note = ""; tried.clear(); go(Step.THINK)
-        Brain.ask(this, "finish", mapOf("raw" to raw, "wav" to wav, "secs" to secs, "app" to app, "style" to how, "keep" to false, "private" to secret)) { m ->
+        Brain.ask(this, "finish", mapOf("raw" to raw, "wav" to wav, "secs" to secs, "app" to app, "style" to how, "keep" to false, "private" to secret, "reply" to reply)) { m ->
             if (mine != turn) return@ask
             text = m?.get("text") as? String ?: raw ?: ""; note = m?.get("note") as? String ?: ""; (m?.get("heard") as? String)?.let { if (it.isNotEmpty()) heard = it }
             if (text.isEmpty()) go(Step.REST) else { if (note.isEmpty()) tried[how] = text; go(Step.PREVIEW) }
@@ -208,7 +234,7 @@ class VoiceKeyboard : InputMethodService() {
 
     private fun restyle() {
         val mine = ++turn; val how = style; val old = text; go(Step.THINK)
-        Brain.ask(this, "restyle", mapOf("heard" to heard, "app" to app, "style" to how)) { m ->
+        Brain.ask(this, "restyle", mapOf("heard" to heard, "app" to app, "style" to how, "reply" to if (before >= 0) "" else reply)) { m ->
             if (mine != turn) return@ask
             val t = m?.get("text") as? String ?: ""
             if (t.isEmpty()) { text = old; note = m?.get("note") as? String ?: "Something went wrong. Try again." } else { text = t; note = ""; tried[how] = t }
@@ -229,7 +255,8 @@ class VoiceKeyboard : InputMethodService() {
         restyle()
     }
 
-    private fun insert() {
+    /** With [send], presses the app's send action too, or Enter where there is none. */
+    private fun insert(send: Boolean = false) {
         val line = currentInputConnection ?: return
         line.beginBatchEdit()
         if (before >= 0) line.deleteSurroundingText(before, after)
@@ -237,7 +264,11 @@ class VoiceKeyboard : InputMethodService() {
         val gap = if (last == null || last.isWhitespace() || last in "([{\"'“‘@#/") "" else " "
         line.commitText(gap + text, 1)
         line.endBatchEdit()
-        if (!secret) Brain.ask(this, "keep", mapOf("app" to app, "heard" to heard, "text" to text, "secs" to seconds)) {}
+        if (send) { buzz(); enter(true) }
+        val answered = reply.isNotEmpty()
+        if (!secret) Brain.ask(this, "keep", mapOf("app" to app, "heard" to heard, "text" to text, "secs" to seconds, "replied" to answered)) { TalkWidget.update(this) }
+        else if (answered) Brain.ask(this, "unreply", emptyMap()) {}
+        if (answered) { replying = false; shared = "" }
         forget(); go(Step.REST)
         if (goBack) leave()
     }
@@ -247,8 +278,11 @@ class VoiceKeyboard : InputMethodService() {
         if (!line.getSelectedText(0).isNullOrEmpty()) line.commitText("", 1) else line.deleteSurroundingTextInCodePoints(1, 0)
     }
 
-    private fun enter() {
+    private fun buzz() { root?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+
+    private fun enter(send: Boolean = false) {
         val o = currentInputEditorInfo?.imeOptions ?: 0; val act = o and EditorInfo.IME_MASK_ACTION
+        if (send && act in listOf(EditorInfo.IME_ACTION_SEND, EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_SEARCH, EditorInfo.IME_ACTION_DONE)) { currentInputConnection?.performEditorAction(act); return }
         if (o and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0 && act != EditorInfo.IME_ACTION_NONE && act != EditorInfo.IME_ACTION_UNSPECIFIED) currentInputConnection?.performEditorAction(act)
         else sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
     }
@@ -289,8 +323,19 @@ class VoiceKeyboard : InputMethodService() {
 
     private fun rest() = LinearLayout(this).apply {
         gravity = Gravity.CENTER; orientation = LinearLayout.VERTICAL
-        addView(key(R.drawable.ic_mic, "Talk", marigold, deep) { talk() }.apply { background = touch(marigold, 41); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; setPadding(dp(23), dp(23), dp(23), dp(23)) }, LinearLayout.LayoutParams(dp(82), dp(82)))
-        addView(label(note.ifEmpty { "Tap and talk" }, 16f, if (note.isEmpty()) dim else ink).apply { gravity = Gravity.CENTER; maxLines = 3 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(11) })
+        addView(key(R.drawable.ic_mic, "Talk", marigold, deep) { talk() }.apply {
+            background = touch(marigold, 41); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; setPadding(dp(23), dp(23), dp(23), dp(23))
+            setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); talk(true); true }
+        }, LinearLayout.LayoutParams(dp(82), dp(82)))
+        addView(label(note.ifEmpty { "Tap and talk, or hold" }, 16f, if (note.isEmpty()) dim else ink).apply { gravity = Gravity.CENTER; maxLines = 3 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(11) })
+        val them = shared.ifEmpty { copied }
+        if (them.isNotEmpty() && hasKey) {
+            val t = if (replying) "Replying to: ${them.replace('\n', ' ')}" else if (shared.isNotEmpty()) "Reply to the shared message" else "Reply to the copied message"
+            addView(pill(t, if (replying) ink else raise, if (replying) ground else ink, 520) { replying = !replying; draw() }.apply {
+                tag = "Reply"; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; textSize = 14f; isSelected = replying
+                contentDescription = if (replying) "Replying to: $them. Tap to stop replying" else t
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+        }
     }
 
     private fun keys(): View {
@@ -321,7 +366,7 @@ class VoiceKeyboard : InputMethodService() {
 
     private fun think(page: LinearLayout) {
         page.addView(chips(), size(MATCH_PARENT, WRAP_CONTENT))
-        val what = if (style == "said" || !hasKey) "Tidying up" else when (style) { "fix" -> "Fixing your English"; "friendly" -> "Making it friendly"; "professional" -> "Making it professional"; else -> "Writing it in English" }
+        val what = if (style == "said" || !hasKey) "Tidying up" else when (style) { "fix" -> "Fixing your English"; "friendly" -> "Making it friendly"; "professional" -> "Making it professional"; "english" -> "Writing it in English"; "kannada" -> "Writing it in Kannada"; "hindi" -> "Writing it in Hindi"; else -> names.getOrNull(styles.indexOf(style))?.let { "Writing it: $it" } ?: "Writing it" }
         page.addView(LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.VERTICAL; addView(label(what, 20f, ink, 600)); if (heard.isNotEmpty()) addView(label(heard, 16f, dim).apply { maxLines = 3; gravity = Gravity.CENTER; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(12), dp(10), dp(12), 0) }) }, size(MATCH_PARENT, 0, 1f))
         page.addView(row(pill("Cancel", raise, ink) { forget(); go(Step.REST) } to size(0, 48, 1f)), size(MATCH_PARENT, 50))
     }
@@ -336,7 +381,10 @@ class VoiceKeyboard : InputMethodService() {
         page.addView(row(
             key(R.drawable.ic_close, "Discard") { forget(); go(Step.REST) } to size(54, 50),
             key(R.drawable.ic_mic, "Say it again") { talk() } to size(54, 50, 0f, 6),
-            pill(if (before >= 0) "Replace it" else "Put it in", ink, ground, 620) { insert() }.apply { tag = "Insert"; textSize = 17f } to size(0, 50, 1f, 6)), size(MATCH_PARENT, 50))
+            pill(if (before >= 0) "Replace it" else "Put it in", ink, ground, 620) { insert() }.apply {
+                tag = "Insert"; textSize = 17f
+                if (before < 0) { setOnLongClickListener { insert(send = true); true }; contentDescription = "Put it in. Hold to send" }
+            } to size(0, 50, 1f, 6)), size(MATCH_PARENT, 50))
     }
 
     private fun off(page: LinearLayout) {

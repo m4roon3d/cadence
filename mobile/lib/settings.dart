@@ -15,7 +15,8 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final key = TextEditingController();
+  final key = TextEditingController(), styleName = TextEditingController(), styleHow = TextEditingController();
+  late final me = TextEditingController(text: widget.store.me);
   List<String> models = [];
   bool checking = false;
   Store get s => widget.store;
@@ -23,7 +24,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void set(String k, Object v) { setState(() => s.set(k, v)); widget.changed(); }
 
   @override
-  void dispose() { key.dispose(); super.dispose(); }
+  void dispose() {
+    for (final c in [key, styleName, styleHow, me]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
 
   Future<void> saveKey() async {
     final k = key.text.trim().isEmpty ? s.key : key.text.trim();
@@ -124,11 +130,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
           for (final p in places.entries) pick(p.value, 'tone.${p.key}', s.tone(p.key), tones),
         ] else ...[
           Text('Where Cadence starts for each kind of writing. The voice keyboard also remembers what you pick in each app. Your words go to Gemini, except with As I said it.', style: type(15, color: l.dim)), const SizedBox(height: 14),
-          for (final p in places.entries) pick(p.value, 'style.${p.key}', s.style('', p.key), styles),
+          for (final p in places.entries) pick(p.value, 'style.${p.key}', s.style('', p.key), s.allStyles),
+          const SizedBox(height: 6), Text('Your own styles', style: type(17, w: 620)), const SizedBox(height: 8),
+          for (final m in s.myStyles)
+            Container(
+              decoration: BoxDecoration(border: Border(top: BorderSide(color: l.line))),
+              child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(m.name), Text(m.how, maxLines: 2, overflow: TextOverflow.ellipsis, style: type(15, color: l.dim))])), IconButton(tooltip: 'Remove ${m.name}', onPressed: () { s.removeStyle(m.id); setState(() {}); }, icon: Icon(Icons.close_rounded, color: l.dim))]),
+            ),
+          TextField(controller: styleName, decoration: const InputDecoration(labelText: 'Name', hintText: 'Client update')), const SizedBox(height: 8),
+          TextField(controller: styleHow, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'How it should read', hintText: 'Short and polite. Start with the main point. No exclamation marks.')), const SizedBox(height: 8),
+          Align(alignment: Alignment.centerLeft, child: Pill('Add style', () { if (styleName.text.trim().isEmpty || styleHow.text.trim().isEmpty) return; s.addStyle(styleName.text.trim(), styleHow.text.trim()); styleName.clear(); styleHow.clear(); setState(() {}); say(context, 'Added. It’s on the keyboard now.'); })),
+          const SizedBox(height: 18), Text('How I like to sound', style: type(17, w: 620)), const SizedBox(height: 8),
+          TextField(controller: me, minLines: 2, maxLines: 5, onChanged: (v) => s.set('me', v.trim()), decoration: const InputDecoration(hintText: 'I keep messages short. I sign off with Cheers. I write Bengaluru, not Bangalore.')),
+          const SizedBox(height: 8),
+          Text(s.examples.isEmpty ? 'When you fix Gemini’s wording in Cadence, it learns from that too.' : 'Cadence has learned from ${s.examples.length} of your fixes.', style: type(15, color: l.dim)),
+          if (s.examples.isNotEmpty) Align(alignment: Alignment.centerLeft, child: Pill('Forget them', () { s.set('examples', []); setState(() {}); })),
         ],
         head('Voice keyboard'),
         Align(alignment: Alignment.centerLeft, child: Pill((widget.status['keyboard'] ?? false) ? 'Keyboard settings' : 'Turn it on', Phone.it.openKeyboards, solid: !(widget.status['keyboard'] ?? false))),
         toggle('back', 'Go back to my keyboard after', s.back, 'Returns to your usual keyboard once the text is in'),
+        Text('Hold the microphone to talk and let go to finish. Hold Put it in to send as well. In WhatsApp, that needs Enter is send, under Settings, Chats.', style: type(15, color: l.dim)),
+        head('Names'),
+        Text(s.people.isEmpty ? 'Cadence can read the names in your contacts, so it hears and spells them right. Only names are read. They stay on this phone, apart from going to your speech service as hints, and to Gemini when a name you say sounds like one.' : '${s.people.length} names from your contacts.', style: type(15, color: l.dim)),
+        const SizedBox(height: 10),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          Pill(s.people.isEmpty ? 'Add names from my contacts' : 'Update from contacts', () async {
+            final n = await Phone.it.contacts();
+            if (!context.mounted) return;
+            if (n == null) { say(context, 'Cadence needs permission to read contacts.'); return; }
+            s.set('people', n);
+            setState(() {});
+            say(context, '${n.length} names added.');
+          }, icon: Icons.contacts_outlined),
+          if (s.people.isNotEmpty) Pill('Remove them', () { s.set('people', []); setState(() {}); }),
+        ]),
+        head('Backup'),
+        Text('Everything except your Gemini key and recordings, in one file you can keep in Drive or anywhere.', style: type(15, color: l.dim)), const SizedBox(height: 10),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          Pill('Back up to a file', () async {
+            final d = DateTime.now(), ok = await Phone.it.saveFile('cadence-backup-${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}.json', s.backup());
+            if (context.mounted && ok) say(context, 'Backed up. Your Gemini key isn’t in the file.');
+          }, icon: Icons.download_rounded),
+          Pill('Restore', () async {
+            final t = await Phone.it.openFile();
+            if (t == null || !context.mounted) return;
+            final yes = await showDialog<bool>(context: context, builder: (c) => AlertDialog(backgroundColor: l.raise, title: Text('Restore this backup?', style: title(22)), content: const Text('It replaces what’s in Cadence now. Your Gemini key stays.'), actions: [Pill('Cancel', () => Navigator.pop(c, false)), Pill('Restore', () => Navigator.pop(c, true), solid: true)]));
+            if (yes != true || !context.mounted) return;
+            try {
+              s.restore(t);
+              widget.changed();
+              setState(() {});
+              say(context, 'Restored.');
+            } on FormatException {
+              say(context, 'That file isn’t a Cadence backup.');
+            }
+          }, icon: Icons.upload_rounded),
+        ]),
         head('Bubble'),
         Text('Optional. A bubble above any keyboard, so you don’t have to switch. Android needs Accessibility turned on for this, so Cadence can find the text box you’re in and write into it. It doesn’t show a preview.', style: type(15, color: l.dim)), const SizedBox(height: 10),
         Wrap(spacing: 8, runSpacing: 8, children: [Pill((widget.status['bubble'] ?? false) ? 'It’s on. Turn it off' : 'I agree, turn it on', Phone.it.openBubble), if (!(widget.status['bubble'] ?? false)) Pill('Greyed out? App info', Phone.it.openApp)]),

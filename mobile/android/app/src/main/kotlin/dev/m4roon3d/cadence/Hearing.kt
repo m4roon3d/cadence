@@ -10,10 +10,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.io.File
+import java.io.IOException
+import java.io.OutputStream
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -53,8 +58,12 @@ class Hearing(private val context: Context, private val events: Events) {
 
     val seconds get() = (System.currentTimeMillis() - startedAt) / 1000.0
 
-    fun start(engine: String, language: String) {
-        startedAt = System.currentTimeMillis()
+    private var bias: List<String> = emptyList()
+    private var lang = "en-IN"
+
+    /** [hints] are names and words the speech service should expect. */
+    fun start(engine: String, language: String, hints: List<String> = emptyList()) {
+        startedAt = System.currentTimeMillis(); bias = hints.take(100); lang = language
         if (engine == "gemini") record() else listen(engine == "device", language)
     }
 
@@ -69,7 +78,7 @@ class Hearing(private val context: Context, private val events: Events) {
     }
 
     fun cancel() {
-        over = true; keep = false; recording = false
+        over = true; keep = false; recording = false; endSide()
         main.removeCallbacksAndMessages(null)
         recognizer?.destroy(); recognizer = null
     }
@@ -92,6 +101,7 @@ class Hearing(private val context: Context, private val events: Events) {
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
             if (device) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             if (Build.VERSION.SDK_INT >= 33) putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+            if (Build.VERSION.SDK_INT >= 33 && bias.isNotEmpty()) putExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(bias))
         }
         recognizer?.setRecognitionListener(listener)
         open()
@@ -180,6 +190,8 @@ class Hearing(private val context: Context, private val events: Events) {
         if (r == null || r.state != AudioRecord.STATE_INITIALIZED) { r?.release(); fail("The microphone didn't start. Try again."); return }
         recorder = r; recording = true
         try { r.startRecording() } catch (e: IllegalStateException) { r.release(); recorder = null; fail("Another app is using the microphone. Close it and try again."); return }
+        val side = Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isRecognitionAvailable(context)
+        if (side) { feeder(); sideListen() }
         val out = File(File(context.filesDir, "clips").apply { mkdirs() }, "${System.currentTimeMillis()}.wav")
         thread(name = "cadence-mic") {
             val buf = ShortArray(800); var bytes = 0
@@ -191,6 +203,7 @@ class Hearing(private val context: Context, private val events: Events) {
                         val b = ByteBuffer.allocate(n * 2).order(ByteOrder.LITTLE_ENDIAN); var sum = 0.0
                         for (i in 0 until n) { b.putShort(buf[i]); val s = buf[i] / 32768.0; sum += s * s }
                         f.write(b.array()); bytes += n * 2
+                        if (side) feed.offer(b.array())
                         val level = (sqrt(sum / n) * 7).toFloat().coerceIn(0f, 1f)
                         main.post { if (!over) events.level(level) }
                     }
@@ -199,9 +212,11 @@ class Hearing(private val context: Context, private val events: Events) {
             } catch (_: Exception) { bytes = 0 }
             try { r.stop() } catch (_: IllegalStateException) {}
             r.release()
+            feed.offer(ByteArray(0))
             val length = bytes / (rate * 2.0)
             main.post {
                 recorder = null
+                endSide()
                 when {
                     !keep -> out.delete()
                     over -> {}
@@ -211,6 +226,75 @@ class Hearing(private val context: Context, private val events: Events) {
             }
         }
     }
+
+    // ---- Rough live words while recording for Gemini ----
+    // The phone's speech service reads a copy of the audio, so the microphone is opened only once. Android 13 and later.
+    private val feed = ArrayBlockingQueue<ByteArray>(64)
+    @Volatile private var pipe: OutputStream? = null
+    private var pipeRead: ParcelFileDescriptor? = null
+    private var side: SpeechRecognizer? = null
+    private var sideText = ""
+    private var sideFails = 0
+
+    private fun feeder() = thread(name = "cadence-feed") {
+        while (true) {
+            val b = feed.poll(500, TimeUnit.MILLISECONDS) ?: if (recording) continue else break
+            if (b.isEmpty()) break
+            try { pipe?.write(b) } catch (_: IOException) { pipe = null }
+        }
+    }
+
+    private fun sideListen() {
+        if (Build.VERSION.SDK_INT < 33 || over || stopping || !recording || sideFails >= 4) return
+        val (read, write) = try { ParcelFileDescriptor.createPipe().let { it[0] to it[1] } } catch (_: IOException) { return }
+        closeSide()
+        pipeRead = read; pipe = ParcelFileDescriptor.AutoCloseOutputStream(write)
+        val rec = SpeechRecognizer.createSpeechRecognizer(context); side = rec
+        val opened = System.currentTimeMillis()
+        fun again(fine: Boolean) {
+            if (side !== rec) return
+            if (!fine && System.currentTimeMillis() - opened < 2000) sideFails++
+            main.postDelayed({ if (side === rec) sideListen() }, 120)
+        }
+        rec.setRecognitionListener(object : RecognitionListener {
+            override fun onPartialResults(b: Bundle?) { if (side === rec && !over) best(b)?.let { events.words(sideText, it) } }
+            override fun onResults(b: Bundle?) {
+                if (side !== rec || over) return
+                best(b)?.let { if (it.isNotBlank()) sideText = "$sideText $it".trim() }
+                events.words(sideText, ""); again(true)
+            }
+            override fun onError(error: Int) { if (side === rec && !over) again(error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) }
+            override fun onRmsChanged(rms: Float) {}
+            override fun onReadyForSpeech(b: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onBufferReceived(b: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(type: Int, b: Bundle?) {}
+        })
+        rec.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, read)
+            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
+            if (bias.isNotEmpty()) putExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(bias))
+        })
+    }
+
+    private fun closeSide() {
+        side?.destroy(); side = null
+        try { pipe?.close() } catch (_: IOException) {}
+        pipe = null
+        try { pipeRead?.close() } catch (_: IOException) {}
+        pipeRead = null
+    }
+
+    private fun endSide() { sideFails = 99; closeSide() }
+
+    private fun best(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
 
     private fun header(bytes: Int, rate: Int): ByteArray = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
         put("RIFF".toByteArray()); putInt(36 + bytes); put("WAVEfmt ".toByteArray()); putInt(16); putShort(1); putShort(1)

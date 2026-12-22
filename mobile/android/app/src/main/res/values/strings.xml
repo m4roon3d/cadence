@@ -3,4 +3,8 @@
     <string name="app_name">Cadence</string>
     <string name="bubble_about">Shows a small microphone bubble when you are typing, and writes what you say into the text box you are in. It looks for the text box and the keyboard only. It never appears on password boxes, and it does not store or send what is on your screen.</string>
     <string name="voice">Voice</string>
+    <string name="widget_title">Talk to Cadence</string>
+    <string name="widget_tap">Tap to talk</string>
+    <string name="widget_about">One tap to start talking, and how many words you said this week</string>
+    <string name="tile">Talk</string>
 </resources>
