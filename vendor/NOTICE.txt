@@ -1,0 +1,1 @@
+Anek: SIL Open Font License 1.1, Ek Type. See fonts/LICENSE.txt. ONNX Runtime: MIT, Microsoft. Lucide icons: ISC.

@@ -27,3 +27,46 @@ Open the file on the phone to install it, then turn on the voice keyboard from t
 ## Signing
 
 Set the repository secrets `CADENCE_KEYSTORE_B64` and `CADENCE_KEY_PASSWORD` (key alias `cadence`). Without them each build gets a throwaway key, and Android will not install one build over another.
+
+# The web app
+
+The files in the root of this repository are the web version.
+
+### Put it online
+
+Every push to `main` runs the tests and deploys to GitHub Pages: https://m4roon3d.github.io/cadence/
+
+On a phone, open that address in Chrome or Safari and choose "Add to Home screen" in the browser menu.
+
+There is no build step. After any change run `npm run release`, which stamps `sw.js` so installed copies offer the update. The deploy stops if you forget.
+
+### Work on it
+
+    npm start      # http://localhost:8080
+    npm test       # cleanup, to-dos, dates and import rules
+
+| File | What it does |
+| --- | --- |
+| `js/cleanup.js` | Fillers, corrections, punctuation, lists, code words, dictionary. No AI |
+| `js/roman.js` | Hindi and Kannada script to Roman letters |
+| `js/speech.js` | Microphone, live words, on-device speech, silence detection |
+| `js/whisper-worker.js` | Whisper, away from the page |
+| `js/ai.js` | Every request to Gemini |
+| `js/todos.js` | Finds to-dos and dates, calendar links, meeting highlights |
+| `js/store.js` | Saved data, backups, recordings, import from the first version |
+| `js/app.js`, `js/ui.js`, `styles.css` | The interface |
+| `vendor/` | Whisper's runtime: transformers.js 4.3.2 and ONNX Runtime Web, unchanged apart from bundling |
+
+### Where audio goes
+
+| Choice | Who hears it |
+| --- | --- |
+| Live words | The browser's speech service, usually Google or Apple. Desktop Chrome uses an on-device language pack instead if one is installed |
+| On this phone / computer | Nobody. The model downloads once from Hugging Face |
+| Gemini | Google, under your own key |
+
+### Known limits
+
+- A web app can't type into other apps. Cadence copies the result, and on Android accepts messages shared to it. Typing directly into any app needs a native Android app.
+- On phones, live words and a saved recording can't happen together, so there is no playback for those.
+- Phones stop the microphone when the screen locks or you switch apps. Cadence keeps the screen on while recording.

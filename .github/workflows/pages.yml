@@ -1,0 +1,32 @@
+name: Deploy to GitHub Pages
+on:
+  push: { branches: [main], paths-ignore: ['mobile/**', 'brand/**'] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: "pages-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm test
+      - name: Check the release stamp is current
+        run: |
+          npm run release
+          git diff --exit-code sw.js || { echo "::error::Run 'npm run release' and commit sw.js, or phones will keep the old version."; exit 1; }
+      - name: Collect the site
+        run: mkdir _site && cp -r index.html styles.css manifest.json sw.js js fonts icons vendor _site/
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: _site }
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4

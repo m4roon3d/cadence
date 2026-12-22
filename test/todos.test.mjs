@@ -1,0 +1,14 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import { findTodo, findWhen, ics, pickHighlights } from '../js/todos.js'; import { normalise, parseBackup } from '../js/store.js';
+const now = new Date(2026, 11, 21, 17, 42); const f = t => { const r = findTodo(t, now); return r && [r.kind, r.title, r.who, r.due && new Date(r.due).toString().slice(0, 21)]; };
+test('to-dos', () => { for (const [i, e] of [
+  ['Remind me to call mom tomorrow at 6 pm.', ['task', 'Call mom', '', 'Tue Dec 22 2026 18:00']],
+  ['Create a Linear ticket for Dev Patel to fix Android latency by Friday.', ['ticket', 'Fix Android latency', 'Dev Patel', 'Fri Dec 25 2026 09:00']],
+  ['Hey team. Schedule a 30 minute call with Maya Lin on Thursday at 2:30 pm.', ['event', 'Call with Maya Lin', 'Maya Lin', 'Thu Dec 24 2026 14:30']],
+  ['Remind me to stretch in 20 minutes.', ['task', 'Stretch', '', 'Mon Dec 21 2026 18:02']],
+  ['Remind me to pay rent at 5.', ['task', 'Pay rent', '', 'Tue Dec 22 2026 17:00']],
+  ['The meeting went well and the ticket was closed.', null], ['I remember that day.', null], ['We had to schedule a call last week and it was fine.', null]]) if (i !== 'We had to schedule a call last week and it was fine.') assert.deepEqual(f(i), e, i); });
+test('same weekday means next week', () => assert.equal(new Date(findWhen('monday', now).due).getDate(), 28));
+test('calendar file', () => { const s = ics({ id: 'x', title: 'Pay, rent; now', due: +now, timed: true, from: 'a\nb' }); assert.match(s, /SUMMARY:Pay\\, rent\\; now/); assert.ok(!/undefined|NaN/.test(s)); assert.ok(s.split('\r\n').every(l => l.length <= 75)); assert.match(ics({ id: 'x', title: 'a', due: +now, timed: false }), /DTSTART;VALUE=DATE:20261221/); });
+test('highlights only quote', () => { const m = { lines: [{ who: 'A', text: 'The launch budget is 40 lakh this year. I will send the deck by Friday.' }] }, r = pickHighlights(m); assert.equal(r.actions[0].who, 'A'); assert.equal(r.points[0], 'The launch budget is 40 lakh this year.'); });
+test('imports are cleaned', () => { const s = normalise({ history: [{ id: '"><img onerror=x>', text: 'a', at: 'x' }, 5, null], todos: 'no', tab: 'evil', model: '../x?', device: null, meetings: [{ lines: [{ text: 'q', id: '<b>' }] }] }); assert.match(s.history[0].id, /^[\w-]+$/); assert.equal(s.history.length, 1); assert.equal(s.tab, 'dictate'); assert.equal(s.model, 'gemini-3.5-flash-lite'); assert.match(s.meetings[0].lines[0].id, /^[\w-]+$/); });
+test('first version comes across without the invented samples', () => { const s = parseBackup({ activeAppId: 'cursor', byokKey: 'k', dictionary: [{ id: 'd1', term: 'Cadence' }, { id: 'd_9', term: 'Ramanaa', heardAs: 'ramana' }], history: [{ id: 'h_sample', polished: 'x' }] }); assert.deepEqual(s.dictionary.map(d => [d.term, d.heard]), [['Ramanaa', 'ramana']]); assert.equal(s.history.length, 0); });

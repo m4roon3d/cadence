@@ -12,3 +12,5 @@ Voice dictation. `mobile/` is the Flutter app (Android now, iPhone later).
 target: android-apk
 merge: on-"Merge"
 checks: cd mobile && flutter analyze && flutter test
+
+The web app is in the root. Run `npm run release` after changing it, or installed copies will not update. Keep `js/cleanup.js` and `mobile/lib/cleanup.dart` in step.
