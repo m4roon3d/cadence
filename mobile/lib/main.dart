@@ -64,6 +64,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Phone.it.onIntent = arrived;
+    hearLocally = (s, path) => Phone.it.hearFile(path, s.lang);
     Phone.it.launch().then((m) { if (m != null) arrived(m); });
     refresh();
   }
@@ -97,7 +98,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   /// A voice note or recording shared from another app.
   Future<void> imported(Map a) async {
-    if (s.key.isEmpty) { say(context, 'Add your Gemini key in Settings so Cadence can write up recordings.'); return; }
+    if (s.key.isEmpty && !s.offline) { say(context, 'Add your Gemini key in Settings so Cadence can write up recordings.'); return; }
     final m = await bringIn(s, a, changed: () { if (mounted) setState(() => s.load()); });
     if (!mounted) return;
     if (m == null) { say(context, 'That recording couldn’t be read.'); return; }

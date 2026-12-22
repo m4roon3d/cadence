@@ -49,6 +49,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     say(context, note);
   }
 
+  String offlineLang = '';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.store.offline) checkOffline();
+  }
+  Future<void> checkOffline() async {
+    final r = await Phone.it.offlineLanguage(widget.store.lang);
+    if (mounted) setState(() => offlineLang = r);
+  }
+
   Widget head(String t) => Padding(padding: const EdgeInsets.only(top: 34, bottom: 10), child: Text(t, style: type(20, w: 650, height: 1.2)));
 
   Widget toggle(String k, String name, bool on, [String? about]) => MergeSemantics(
@@ -106,6 +118,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(title: Text('Settings', style: title(24)), backgroundColor: l.bg, surfaceTintColor: Colors.transparent),
       body: ListView(padding: const EdgeInsets.fromLTRB(20, 0, 20, 60), children: [
+        head('Offline mode'),
+        MergeSemantics(child: SwitchListTile(
+          contentPadding: EdgeInsets.zero, value: s.offline,
+          title: const Text('Keep everything on this phone'),
+          subtitle: Text(widget.status['offline'] == false ? 'This phone doesn’t offer on-device speech. It needs Android 13 or later.' : 'Speech is heard on the phone and Gemini isn’t used. Grammar fixes, styles, speaker names, summaries and minutes are off.', style: type(15, color: l.dim)),
+          onChanged: widget.status['offline'] == false && !s.offline ? null : (on) { s.set('offline', on); setState(() {}); widget.changed(); if (on) checkOffline(); },
+        )),
+        if (s.offline)
+          Container(
+            margin: const EdgeInsets.only(top: 6), padding: const EdgeInsets.fromLTRB(16, 12, 16, 14), decoration: BoxDecoration(color: l.sunk, borderRadius: BorderRadius.circular(18)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(switch (offlineLang) {
+                'ready' => '${languages[s.lang]} is on this phone, ready to use offline.',
+                'download' => '${languages[s.lang]} needs a one-time download before it works offline.',
+                'pending' => '${languages[s.lang]} is downloading. It works offline once it’s done.',
+                'none' => '${languages[s.lang]} isn’t offered offline on this phone. Try English (India) or Hindi.',
+                _ => 'Checking which languages work offline…',
+              }),
+              if (offlineLang == 'download') ...[const SizedBox(height: 10), Pill('Download ${languages[s.lang]}', () async { await Phone.it.offlineDownload(s.lang); await Future<void>.delayed(const Duration(seconds: 2)); checkOffline(); }, icon: Icons.download_rounded, solid: true)],
+            ]),
+          ),
         head('How Cadence hears you'),
         way('live', 'Phone speech', 'Words appear as you speak. Free, nothing to set up.', Icons.cloud_outlined, 'Your phone’s speech service hears the audio, usually Google'),
         way('device', 'On this phone', device ? 'Android’s own offline speech. Works with no connection. Languages vary by phone.' : 'This phone doesn’t offer offline speech. It needs Android 12 or later and a phone that supports it.', Icons.lock_outline_rounded, 'Audio never leaves this phone', off: !device),

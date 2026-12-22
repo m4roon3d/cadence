@@ -76,8 +76,11 @@ object AudioImport {
         } catch (_: Exception) { dst.delete(); return false } finally { x.release() }
     }
 
-    /** Decodes anything Android can play into 16-bit mono WAV, at no more than 16 kHz. */
-    private fun toWav(src: File, dst: File) {
+    /** Decodes [src] into 16-bit mono WAV for offline mode. Returns the sample rate. */
+    fun decode(src: File, dst: File): Int = toWav(src, dst)
+
+    /** Decodes anything Android can play into 16-bit mono WAV, at no more than 16 kHz. Returns the sample rate. */
+    private fun toWav(src: File, dst: File): Int {
         val x = MediaExtractor(); x.setDataSource(src.path)
         val t = audioTrack(x); require(t >= 0)
         val f = x.getTrackFormat(t); x.selectTrack(t)
@@ -119,5 +122,6 @@ object AudioImport {
             w.seek(0); w.write(h.array())
         }
         codec.stop(); codec.release(); x.release()
+        return rate / step
     }
 }

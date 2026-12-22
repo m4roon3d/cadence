@@ -66,7 +66,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "dir" -> result.success(filesDir.path)
                 "launch" -> { result.success(pending); pending = null }
-                "status" -> result.success(mapOf("calendar" to canCalendar(), "mic" to hasMic(), "bubble" to bubbleOn(), "device" to Hearing.canHearOnDevice(this), "keyboard" to keyboardOn(), "live" to SpeechRecognizer.isRecognitionAvailable(this), "exact" to Remind.exact(this), "notify" to canNotify()))
+                "status" -> result.success(mapOf("offline" to LocalHearing.works(this), "calendar" to canCalendar(), "mic" to hasMic(), "bubble" to bubbleOn(), "device" to Hearing.canHearOnDevice(this), "keyboard" to keyboardOn(), "live" to SpeechRecognizer.isRecognitionAvailable(this), "exact" to Remind.exact(this), "notify" to canNotify()))
                 "askMic" -> if (hasMic()) result.success(true) else { micAnswer?.success(false); micAnswer = result; requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7) }
                 "contacts" -> if (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) result.success(names()) else { contactsAnswer?.success(null); contactsAnswer = result; requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 8) }
                 "saveFile" -> { fileAnswer?.success(false); fileAnswer = result; saving = call.argument<String>("text") ?: ""; pick(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(call.argument<String>("mime") ?: "application/json").putExtra(Intent.EXTRA_TITLE, call.argument<String>("name")), 21) }
@@ -82,6 +82,9 @@ class MainActivity : FlutterActivity() {
                 "stopPlay" -> { player?.release(); player = null; result.success(null) }
                 "meetStop" -> { MeetingService.stop(this); result.success(null) }
                 "meetState" -> result.success(mapOf("path" to MeetingService.file, "since" to MeetingService.since))
+                "offlineLanguage" -> LocalHearing.language(this, call.argument<String>("lang") ?: "en-IN") { result.success(it) }
+                "offlineDownload" -> { LocalHearing.download(this, call.argument<String>("lang") ?: "en-IN"); result.success(null) }
+                "hearFile" -> LocalHearing.transcribe(this, call.argument<String>("path")!!, call.argument<String>("lang") ?: "en-IN") { lines, err -> result.success(mapOf("lines" to lines, "note" to err)) }
                 "brief" -> { Remind.brief(this); result.success(null) }
                 "remind" -> { Remind.set(this, call.argument<String>("id")!!, call.argument<Number>("at")!!.toLong()); result.success(null) }
                 "unremind" -> { Remind.cancel(this, call.argument<String>("id")!!); result.success(null) }
