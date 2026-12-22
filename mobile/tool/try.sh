@@ -46,18 +46,19 @@ echo "TILE $(adb shell dumpsys package $P | grep -c TalkTile) WIDGET $(adb shell
 adb shell cmd statusbar add-tile $P/.TalkTile; sleep 2; adb shell cmd statusbar click-tile $P/.TalkTile; shot 18-tile 6
 adb shell input keyevent BACK
 # ---- Meetings, to-dos, read aloud ----
-tapui() { adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb shell cat /sdcard/u.xml > /tmp/u.xml; local p; p=$(python3 -c "
+cat > /tmp/find.py <<'PY'
 import re,sys
-for m in re.finditer(r'<node[^>]*>', open('/tmp/u.xml').read()):
-    n=m.group(0)
-    if '\"$1' in n:
-        a=list(map(int,re.search(r'bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',n).groups())); print((a[0]+a[2])//2,(a[1]+a[3])//2); break"); echo "TAPUI $1 at $p"; [ -n "$p" ] && adb shell input tap $p; }
+for n in re.findall(r'<node[^>]*>', open('/tmp/u.xml').read()):
+    if 'text="%s"' % sys.argv[1] in n or 'content-desc="%s"' % sys.argv[1] in n:
+        a=list(map(int,re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]',n).groups())); print((a[0]+a[2])//2,(a[1]+a[3])//2); break
+PY
+tapui() { adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb shell cat /sdcard/u.xml > /tmp/u.xml; local p; p=$(python3 /tmp/find.py "$1"); echo "TAPUI $1 at $p"; [ -n "$p" ] && adb shell input tap $p; }
 adb shell pm grant $P android.permission.POST_NOTIFICATIONS
 adb shell am start -n $P/.MainActivity -a dev.m4roon3d.cadence.MEET --ez start true; shot 19-recording 8
 adb shell dumpsys activity services $P | grep -c MeetingService | sed 's/^/MEETSERVICE /'
-tapui "Stop recording"; shot 20-meetings 8
-tapui "Test"; shot 21-meeting 4; adb shell input keyevent BACK
-adb shell am start -n $P/.MainActivity -a dev.m4roon3d.cadence.TODOS; sleep 4; tapui "Call Priya at 6"; sleep 1; adb shell input text "Stretch%sin%s1%sminute"; adb shell input keyevent 66; shot 22-todos 3
+adb shell cmd statusbar expand-notifications; sleep 2; tapui "Stop"; sleep 1; adb shell cmd statusbar collapse; shot 20-meetings 8
+echo "MEETING $(adb shell run-as $P cat files/cadence.json | grep -o '"meetings":\[{[^]]*' | grep -o '"title":"[^"]*"\|"status":"[a-z]*"' | tr '\n' ' ')"
+adb shell am start -n $P/.MainActivity -a dev.m4roon3d.cadence.TODOS; sleep 4; adb shell input tap $((X/2)) $((Y*21/100)); sleep 1; adb shell input text "Stretch%sin%s1%sminute"; adb shell input keyevent 66; shot 22-todos 3
 sleep 70; adb shell cmd statusbar expand-notifications; shot 23-reminder 3; adb shell cmd statusbar collapse
 adb shell am start -n $P/.ReadActivity -a android.intent.action.PROCESS_TEXT -t text/plain --es android.intent.extra.PROCESS_TEXT "'Hi team, the launch moves to Friday because the payments review is not done. Please send your notes by Thursday evening.'"; shot 24-read 5
 press Summarise; shot 25-summary 6
