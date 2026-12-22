@@ -37,11 +37,12 @@ adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/con
 hold() { local p; p=$(at "$1"); echo "HOLD $1 at $p"; [ -n "$p" ] && adb shell input swipe $p $p ${2:-1500}; }
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 1; adb shell cmd uimode night no
 adb shell am start -n $P/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "'Are you free for a call at 3 today?'"; shot 13-replying 6
-adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact; sleep 5; adb shell input tap $XY; sleep 3; adb shell ime set $P/.VoiceKeyboard; shot 14-reply-pill 5
+CON=$(adb shell cmd package resolve-activity --brief -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact | tail -1 | cut -d/ -f1 | tr -d '\r'); adb shell am force-stop $CON
+adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact; sleep 6; adb shell input tap $XY; sleep 3; adb shell ime set $P/.VoiceKeyboard; sleep 2; adb shell input tap $XY; shot 14-reply-pill 5
 (sleep 1; adb shell screencap -p /sdcard/h.png) & hold Talk 2500; wait; adb exec-out cat /sdcard/h.png > /tmp/s.png; convert /tmp/s.png -resize 360x -quality 72 /tmp/s.jpg; echo "SHOT 15-holding $(base64 -w0 /tmp/s.jpg)"
 shot 16-released 6
 adb shell am broadcast -a $P.SAY --es raw "'yes free'"; sleep 5; hold Insert 1200; shot 17-sent 4; text sent
 echo "TILE $(adb shell dumpsys package $P | grep -c TalkTile) WIDGET $(adb shell dumpsys package $P | grep -c TalkWidget)"
-adb shell cmd statusbar click-tile $P/.TalkTile; shot 18-tile 6
+adb shell cmd statusbar add-tile $P/.TalkTile; sleep 2; adb shell cmd statusbar click-tile $P/.TalkTile; shot 18-tile 6
 adb shell input keyevent BACK
 adb logcat -d | grep -E "FATAL|AndroidRuntime: |E/.*cadence|E flutter" | grep -v "VM exiting\|Calling main\|START\|Using default\|lock prof\|Shutting" | tail -30
