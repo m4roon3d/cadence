@@ -166,7 +166,7 @@ void main() {
   group('meetings', () {
     final real = generate, realUp = upload, realUn = unload;
     late Store s;
-    final asked = <String>[], heard = <String>[];
+    final asked = <String>[], heard = <String>[], mimes = <String>[];
     setUp(() {
       asked.clear();
       heard..clear()..addAll(List.filled(2, '[0:01] Priya: We launch on Friday.\n[0:05] Speaker 2: I will write the notes.\nAnd send them tonight.'));
@@ -177,7 +177,8 @@ void main() {
       generate = (s, system, parts, {schema}) async {
         asked.add(system);
         if (system.startsWith('You write out')) {
-          expect(parts.first, {'fileData': {'mimeType': 'audio/aac', 'fileUri': 'https://files/abc'}});
+          expect(((parts.first as Map)['fileData'] as Map)['fileUri'], 'https://files/abc');
+          mimes.add('${((parts.first as Map)['fileData'] as Map)['mimeType']}');
           expect('${(parts.last as Map)['text']}', contains('Transcribe all of it'));
           return heard.removeAt(0);
         }
@@ -244,6 +245,7 @@ void main() {
       final v = s.load().meeting(m.id)!;
       expect(v.status, 'done');
       expect(asked.any((a) => a.startsWith('Summarise this voice message')), true);
+      expect(mimes.last, 'audio/ogg');
       expect(askCorpus(s), allOf(contains('Voice note: Launch plan'), contains('pick up milk')));
       expect(await bringIn(s, {'failed': true}), isNull);
     });
