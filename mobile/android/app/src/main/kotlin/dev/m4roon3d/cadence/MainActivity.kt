@@ -24,6 +24,8 @@ class MainActivity : FlutterActivity() {
     private var micAnswer: MethodChannel.Result? = null
     private var contactsAnswer: MethodChannel.Result? = null
     private var notifyAnswer: MethodChannel.Result? = null
+    private var importAnswer: MethodChannel.Result? = null
+    private var calendarAnswer: MethodChannel.Result? = null
     private var fileAnswer: MethodChannel.Result? = null
     private var saving = ""
     private var pending: Map<String, Any?>? = null
@@ -42,6 +44,11 @@ class MainActivity : FlutterActivity() {
     /** Text shared from another app, or the tile, widget or shortcut asking to start talking. */
     private fun arrived(i: Intent?): Map<String, Any?>? {
         if (i == null) return null
+        @Suppress("DEPRECATION") val stream = if (i.action == Intent.ACTION_SEND) i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) else null
+        if (stream != null && (i.type ?: "").let { it.startsWith("audio/") || it == "application/ogg" || it == "*/*" }) {
+            val type = i.type; i.action = Intent.ACTION_MAIN
+            return mapOf("importing" to true).also { Thread { AudioImport.bring(this, stream, type).let { m -> runOnUiThread { channel?.invokeMethod("intent", mapOf("imported" to (m ?: mapOf("failed" to true)))) ?: run { pending = mapOf("imported" to (m ?: mapOf("failed" to true))) } } } }.start() }
+        }
         val text = if (i.action == Intent.ACTION_SEND) i.getStringExtra(Intent.EXTRA_TEXT) else null
         val talk = i.action == TALK
         val tab = when (i.action) { MEET -> "meetings"; TODOS -> "todos"; else -> null }
@@ -59,10 +66,10 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "dir" -> result.success(filesDir.path)
                 "launch" -> { result.success(pending); pending = null }
-                "status" -> result.success(mapOf("mic" to hasMic(), "bubble" to bubbleOn(), "device" to Hearing.canHearOnDevice(this), "keyboard" to keyboardOn(), "live" to SpeechRecognizer.isRecognitionAvailable(this), "exact" to Remind.exact(this), "notify" to canNotify()))
+                "status" -> result.success(mapOf("calendar" to canCalendar(), "mic" to hasMic(), "bubble" to bubbleOn(), "device" to Hearing.canHearOnDevice(this), "keyboard" to keyboardOn(), "live" to SpeechRecognizer.isRecognitionAvailable(this), "exact" to Remind.exact(this), "notify" to canNotify()))
                 "askMic" -> if (hasMic()) result.success(true) else { micAnswer?.success(false); micAnswer = result; requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7) }
                 "contacts" -> if (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) result.success(names()) else { contactsAnswer?.success(null); contactsAnswer = result; requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 8) }
-                "saveFile" -> { fileAnswer?.success(false); fileAnswer = result; saving = call.argument<String>("text") ?: ""; pick(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, call.argument<String>("name")), 21) }
+                "saveFile" -> { fileAnswer?.success(false); fileAnswer = result; saving = call.argument<String>("text") ?: ""; pick(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(call.argument<String>("mime") ?: "application/json").putExtra(Intent.EXTRA_TITLE, call.argument<String>("name")), 21) }
                 "openFile" -> { fileAnswer?.success(null); fileAnswer = result; pick(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 22) }
                 "askNotify" -> if (canNotify()) result.success(true) else { notifyAnswer?.success(false); notifyAnswer = result; requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9) }
                 "meetStart" -> if (!hasMic()) result.success(false) else { MeetingService.start(this, call.argument<String>("path")!!); result.success(true) }
@@ -82,6 +89,13 @@ class MainActivity : FlutterActivity() {
                     val at = call.argument<Number>("at")?.toLong()
                     val i = Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI).putExtra(CalendarContract.Events.TITLE, call.argument<String>("title")).putExtra(CalendarContract.Events.DESCRIPTION, call.argument<String>("details"))
                     if (at != null) { i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, at); if (call.argument<Boolean>("timed") == true) i.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, at + 30 * 60_000L) else i.putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, true) }
+                    result.success(try { startActivity(i); true } catch (_: Exception) { false })
+                }
+                "importAudio" -> { importAnswer?.success(null); importAnswer = result; pick(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "application/ogg", "video/mp4")), 23) }
+                "askCalendar" -> if (canCalendar()) result.success(true) else { calendarAnswer?.success(false); calendarAnswer = result; requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), 10) }
+                "eventAt" -> result.success(if (canCalendar()) Calendar.at(this, call.argument<Number>("at")!!.toLong()) else null)
+                "email" -> {
+                    val i = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).putExtra(Intent.EXTRA_EMAIL, (call.argument<List<String>>("to") ?: emptyList()).toTypedArray()).putExtra(Intent.EXTRA_SUBJECT, call.argument<String>("subject")).putExtra(Intent.EXTRA_TEXT, call.argument<String>("body"))
                     result.success(try { startActivity(i); true } catch (_: Exception) { false })
                 }
                 "openKeyboards" -> { open(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)); result.success(null) }
@@ -128,6 +142,13 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(code: Int, res: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(code, res, data)
+        if (code == 23) {
+            val uri = if (res == RESULT_OK) data?.data else null
+            val answer = importAnswer; importAnswer = null
+            if (uri == null) { answer?.success(null); return }
+            Thread { val m = AudioImport.bring(this, uri, null); runOnUiThread { answer?.success(m ?: mapOf("failed" to true)) } }.start()
+            return
+        }
         if (code != 21 && code != 22) return
         val uri = if (res == RESULT_OK) data?.data else null
         val answer = fileAnswer; fileAnswer = null
@@ -138,6 +159,7 @@ class MainActivity : FlutterActivity() {
 
     private fun awake() = window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     private fun end() { hearing?.cancel(); hearing = null; awake() }
+    private fun canCalendar() = checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
     private fun canNotify() = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     private fun hasMic() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     private fun open(i: Intent) { try { startActivity(i) } catch (_: Exception) {} }
@@ -152,6 +174,7 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code == 7) { micAnswer?.success(hasMic()); micAnswer = null }
+        if (code == 10) { calendarAnswer?.success(canCalendar()); calendarAnswer = null }
         if (code == 9) { notifyAnswer?.success(canNotify()); notifyAnswer = null }
         if (code == 8) { contactsAnswer?.success(if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) names() else null); contactsAnswer = null }
     }

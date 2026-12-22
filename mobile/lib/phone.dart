@@ -26,6 +26,11 @@ class Phone {
   void Function(Map m)? onIntent;
   void Function(String path)? onMeetingStopped;
   void Function()? onPlayed;
+  /// Picks an audio file and brings it in. Null if nothing was picked; {'failed': true} if it couldn't be read.
+  Future<Map?> importAudio() => _c.invokeMethod<Map>('importAudio');
+  Future<bool> askCalendar() async => await _c.invokeMethod<bool>('askCalendar') ?? false;
+  Future<Map?> eventAt(DateTime at) => _c.invokeMethod<Map>('eventAt', {'at': at.millisecondsSinceEpoch});
+  Future<bool> email(List<String> to, String subject, String body) async => await _c.invokeMethod<bool>('email', {'to': to, 'subject': subject, 'body': body}) ?? false;
   /// Plays a recording. Returns its length in seconds, or null if it can't be played.
   Future<double?> play(String path) => _c.invokeMethod<double>('play', {'path': path});
   Future<void> stopPlay() => _c.invokeMethod('stopPlay');
@@ -47,7 +52,7 @@ class Phone {
   /// What opened the app: shared text, or a request to start talking.
   Future<Map?> launch() => _c.invokeMethod<Map>('launch');
   Future<List<String>?> contacts() async => (await _c.invokeMethod<List>('contacts'))?.cast<String>();
-  Future<bool> saveFile(String name, String text) async => await _c.invokeMethod<bool>('saveFile', {'name': name, 'text': text}) ?? false;
+  Future<bool> saveFile(String name, String text, [String mime = 'application/json']) async => await _c.invokeMethod<bool>('saveFile', {'name': name, 'text': text, 'mime': mime}) ?? false;
   Future<String?> openFile() => _c.invokeMethod<String>('openFile');
 
   Future<String> dir() async => (await _c.invokeMethod<String>('dir'))!;
