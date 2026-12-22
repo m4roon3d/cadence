@@ -28,12 +28,14 @@ jobs:
         run: |
           run() { s=0; "$@" 2>&1 | tee /tmp/log || s=1; if [ $s -ne 0 ]; then echo "::error title=$1 $2 failed::$(grep -vE '^\s*$|Downloading' /tmp/log | tail -n 60 | head -c 6000 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"; exit $s; fi; }
           run flutter pub get
+          set +e +o pipefail
           for p in hotkey_manager tray_manager window_manager record launch_at_startup win32; do
-            v=$(grep -A6 -E "^  $p:" pubspec.lock | grep -m1 version | tr -d ' "' ); d=$(ls -d "$LOCALAPPDATA/Pub/Cache/hosted/pub.dev/$p-"* 2>/dev/null | tail -1)
+            v=$(grep -A9 -E "^  $p:" pubspec.lock | grep -m1 version | tr -d ' "' ); d=$(ls -d "$LOCALAPPDATA/Pub/Cache/hosted/pub.dev/$p-"* 2>/dev/null | tail -1)
             echo "PKG $p $v $d"
             [ -n "$d" ] && for f in $(ls "$d/lib/"*.dart 2>/dev/null | head -3); do echo "== $f"; grep -E "^export|^library" "$f" | head -20; done
             [ -n "$d" ] && grep -rhoE "^(final|const) [A-Za-z<> ]*[a-z][A-Za-z]+ = [A-Z][A-Za-z]+\.(instance|_?[a-z]+)|^class [A-Z][A-Za-z]+|^mixin [A-Z][A-Za-z]+" "$d/lib" | sort -u | head -40
           done
+          set -e -o pipefail
           run flutter analyze --no-fatal-infos
           run flutter test
           cat pubspec.lock | grep -A2 -E "^  (hotkey_manager|tray_manager|window_manager|record|win32|launch_at_startup):" | grep -E "^  [a-z]|version" | paste - - || true
