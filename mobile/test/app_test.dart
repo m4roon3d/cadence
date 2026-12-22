@@ -183,7 +183,10 @@ void main() {
       await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
       expect(find.byType(SettingsScreen), findsOneWidget);
-      await t.scrollUntilVisible(find.text('Delete everything'), 400, scrollable: find.byType(Scrollable).last);
+      final page = find.descendant(of: find.byType(SettingsScreen), matching: find.byType(Scrollable)).first;
+      await t.scrollUntilVisible(find.text('Add style'), 400, scrollable: page);
+      await t.scrollUntilVisible(find.text('Back up to a file'), 400, scrollable: page);
+      await t.scrollUntilVisible(find.text('Delete everything'), 400, scrollable: page);
       expect(t.takeException(), isNull);
     });
   }
