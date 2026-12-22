@@ -30,7 +30,9 @@ Future<void> main(List<String> args) async {
   final store = Store(dir).load();
   launchAtStartup.setup(appName: 'Cadence', appPath: Platform.resolvedExecutable, args: ['--hidden']);
   final hidden = args.contains('--hidden');
-  await windowManager.waitUntilReadyToShow(const WindowOptions(size: _settingsSize, minimumSize: Size(440, 520), center: true, title: 'Cadence', titleBarStyle: TitleBarStyle.normal), () async {
+  final (_, screenH) = Win.screen();
+  final fits = Size(_settingsSize.width, (screenH - 120).clamp(520, _settingsSize.height).toDouble());
+  await windowManager.waitUntilReadyToShow(WindowOptions(size: fits, minimumSize: const Size(440, 520), center: true, title: 'Cadence', titleBarStyle: TitleBarStyle.normal), () async {
     if (!hidden) {
       await windowManager.show();
       await windowManager.focus();
@@ -218,7 +220,8 @@ class _DeskState extends State<Desk> with WindowListener, TrayListener {
     await windowManager.setSkipTaskbar(false);
     await windowManager.setTitleBarStyle(TitleBarStyle.normal);
     await windowManager.setMinimumSize(const Size(440, 520));
-    await windowManager.setSize(_settingsSize);
+    final (_, sh) = Win.screen();
+    await windowManager.setSize(Size(_settingsSize.width, (sh - 120).clamp(520, _settingsSize.height).toDouble()));
     if (lastPos != null) await windowManager.setPosition(lastPos!);
     setState(() => pill = false);
     if (settingsOpen) {
