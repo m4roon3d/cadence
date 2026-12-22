@@ -14,7 +14,7 @@ jobs:
       - run: |
           git clone -q --depth 1 -b 3.50.3 https://github.com/flutter/flutter "$HOME/flutter"; echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
-          sudo apt-get install -yq imagemagick > /dev/null
+          sudo apt-get install -yq imagemagick ffmpeg > /dev/null
       - run: flutter build apk --debug --target-platform android-x64
         working-directory: mobile
       - uses: reactivecircus/android-emulator-runner@v2
