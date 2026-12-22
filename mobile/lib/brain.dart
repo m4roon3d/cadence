@@ -313,6 +313,35 @@ Future<void> Function(Store s, String name) unload = (s, name) async {
 final _busy = <String>{};
 
 /// Turns a recorded meeting into a transcript with speakers, then a recap. Safe to call twice.
+const _transcribe = 'You write out recorded meetings word for word. Write one line per turn, in order, like this:\n[0:12] Priya: We launch on Friday.\n[0:15] Speaker 2: Then I will send the notes tonight.\nThe time in brackets is when the turn starts, as m:ss or h:mm:ss. Use a name when people say one ("Thanks, Priya"), otherwise Speaker 1, Speaker 2 and so on, with the same label for the same voice all the way through. Keep every sentence, in each person\'s own language. Leave out only um, uh and similar sounds. Write nothing else: no title, no notes, no summary. If nobody speaks, write nothing.';
+
+String clockText(double secs) {
+  final t = secs.round(), h = t ~/ 3600, m = (t % 3600) ~/ 60, x = t % 60;
+  return h > 0 ? '$h:${'$m'.padLeft(2, '0')}:${'$x'.padLeft(2, '0')}' : '$m:${'$x'.padLeft(2, '0')}';
+}
+
+int wordsIn(List<Line> lines) => lines.fold(0, (n, l) => n + l.text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length);
+
+/// Reads "[0:12] Priya: We launch on Friday." lines. A line without a speaker joins the turn before it.
+List<Line> parseTurns(String text) {
+  final out = <Line>[];
+  final rx = RegExp(r'^\s*(?:\[?(\d{1,2}(?::\d{2}){1,2})\]?\s*)?(?:\*\*)?([^:\n]{1,40}?)(?:\*\*)?:\s+(.+)$');
+  for (final raw in text.replaceAll('```', '').split('\n')) {
+    final line = raw.trim();
+    if (line.isEmpty) continue;
+    final m = rx.firstMatch(line);
+    if (m != null && !m[2]!.contains(RegExp(r'[.!?]'))) {
+      out.add(Line(m[2]!.trim(), m[1] ?? '', m[3]!.trim()));
+    } else if (out.isNotEmpty) {
+      final last = out.removeLast();
+      out.add(Line(last.who, last.at, '${last.text} $line'));
+    } else {
+      out.add(Line('', '', line));
+    }
+  }
+  return out;
+}
+
 Future<void> writeUp(Store s, String id) async {
   if (!_busy.add(id)) return;
   try {
@@ -329,20 +358,20 @@ Future<void> writeUp(Store s, String id) async {
         final fake = kDebugMode && s.key == 'try';
         final (uri, name) = fake ? ('', '') : await upload(s, m.audio, 'audio/aac');
         try {
-          final out = jsonDecode(await generate(s, 'Write out this recorded meeting word for word, in order, as a list of turns. "who" is the speaker: use a name when people say it ("Thanks, Priya"), otherwise Speaker 1, Speaker 2 and so on, the same label for the same voice all the way through. "at" is when the turn starts, as m:ss or h:mm:ss. Drop fillers such as um and uh, keep everything else. Keep each person\'s own language. "title" is a short name for the meeting, a few words. If nobody speaks, return an empty list.', [
-            if (fake) {'text': 'test'} else {'fileData': {'mimeType': 'audio/aac', 'fileUri': uri}},
-          ], schema: {
-            'type': 'OBJECT',
-            'properties': {
-              'title': {'type': 'STRING'},
-              'lines': {'type': 'ARRAY', 'items': {'type': 'OBJECT', 'properties': {'who': {'type': 'STRING'}, 'at': {'type': 'STRING'}, 'text': {'type': 'STRING'}}, 'required': ['who', 'text']}},
-            },
-            'required': ['title', 'lines'],
-          })) as Map;
-          final latest = s.load().meeting(id) ?? m;
-          m = latest
-            ..lines = [for (final l in (out['lines'] as List? ?? []).whereType<Map>()) Line('${l['who'] ?? ''}', '${l['at'] ?? ''}', '${l['text'] ?? ''}'.trim())]
-            ..title = latest.title.isEmpty ? '${out['title'] ?? ''}'.trim() : latest.title;
+          final audio = fake ? <String, Object>{'text': 'test'} : <String, Object>{'fileData': {'mimeType': 'audio/aac', 'fileUri': uri}};
+          final mins = m.secs / 60, length = m.secs > 0 ? 'The recording is ${clockText(m.secs)} long. ' : '';
+          Future<List<Line>> listen(String extra) async => parseTurns(await generate(s, _transcribe, [
+                audio,
+                {'text': '${length}Transcribe all of it, every sentence from the first word to the last. Do not summarise or skip anything.$extra'},
+              ]));
+          var lines = await listen('');
+          // Too few words for the length means Gemini stopped early. Ask once more, more firmly, and keep the fuller one.
+          if (m.secs > 30 && wordsIn(lines) < mins * 35) {
+            final again = await listen(' An earlier attempt stopped after only ${wordsIn(lines)} words, which is far too short for this length. Keep going until the recording ends.');
+            if (wordsIn(again) > wordsIn(lines)) lines = again;
+          }
+          m = (s.load().meeting(id) ?? m)..lines = lines;
+          if (m.secs > 60 && wordsIn(lines) < mins * 15) m.note = 'Gemini only heard ${wordsIn(lines)} words in ${clockText(m.secs)}. Play the recording to check it picked everyone up.';
           s.putMeeting(m);
         } finally {
           if (name.isNotEmpty) unawaited(unload(s, name));
@@ -353,23 +382,23 @@ Future<void> writeUp(Store s, String id) async {
         return;
       }
       const list = {'type': 'ARRAY', 'items': {'type': 'STRING'}};
-      final r = jsonDecode(await generate(s, 'Summarise this meeting for the person who recorded it. Use only what is in the transcript. "points" are the main things discussed, a few short lines. If nothing was decided or assigned, return empty lists. "who" is a name from the transcript, or an empty string if nobody was named. Write in the main language of the transcript.', [
+      final r = jsonDecode(await generate(s, 'Summarise this meeting for the person who recorded it. Use only what is in the transcript. "title" is a short name for the meeting, a few words. "points" are the main things discussed, a few short lines. If nothing was decided or assigned, return empty lists. "who" is a name from the transcript, or an empty string if nobody was named. Write in the main language of the transcript.', [
         {'text': '<transcript>\n${m.lines.map((l) => '${l.who.isEmpty ? '' : '${l.who}: '}${l.text}').join('\n')}\n</transcript>'},
       ], schema: {
         'type': 'OBJECT',
-        'properties': {'points': list, 'decisions': list, 'actions': {'type': 'ARRAY', 'items': {'type': 'OBJECT', 'properties': {'text': {'type': 'STRING'}, 'who': {'type': 'STRING'}}, 'required': ['text']}}},
-        'required': ['points', 'decisions', 'actions'],
+        'properties': {'title': {'type': 'STRING'}, 'points': list, 'decisions': list, 'actions': {'type': 'ARRAY', 'items': {'type': 'OBJECT', 'properties': {'text': {'type': 'STRING'}, 'who': {'type': 'STRING'}}, 'required': ['text']}}},
+        'required': ['title', 'points', 'decisions', 'actions'],
       })) as Map;
       List<String> strs(Object? x) => x is List ? x.map((e) => '$e'.trim()).where((e) => e.isNotEmpty).toList() : [];
       final latest = s.load().meeting(id) ?? m;
       s.putMeeting(latest
         ..lines = m.lines
-        ..title = latest.title.isEmpty ? m.title : latest.title
+        ..title = latest.title.isEmpty ? '${r['title'] ?? ''}'.trim() : latest.title
         ..points = strs(r['points'])
         ..decisions = strs(r['decisions'])
         ..actions = [for (final a in (r['actions'] as List? ?? []).whereType<Map>()) if ('${a['text'] ?? ''}'.trim().isNotEmpty) (text: '${a['text']}'.trim(), who: '${a['who'] ?? ''}'.trim())]
         ..status = 'done'
-        ..note = '');
+        ..note = m.note);
     } on AiError catch (e) {
       s.putMeeting((s.load().meeting(id) ?? m)..status = 'failed'..note = e.message);
     } on Object {

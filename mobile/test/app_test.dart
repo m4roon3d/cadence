@@ -164,20 +164,22 @@ void main() {
   group('meetings', () {
     final real = generate, realUp = upload, realUn = unload;
     late Store s;
-    final asked = <String>[];
+    final asked = <String>[], heard = <String>[];
     setUp(() {
       asked.clear();
+      heard..clear()..add('[0:01] Priya: We launch on Friday.\n[0:05] Speaker 2: I will write the notes.\nAnd send them tonight.');
       s = Store(dir.path).load()..set('key', 'k');
       File('${dir.path}/m.aac').writeAsBytesSync(List.filled(4000, 1));
       upload = (s, path, mime) async => ('https://files/abc', 'files/abc');
       unload = (s, name) async { asked.add('deleted $name'); };
       generate = (s, system, parts, {schema}) async {
         asked.add(system);
-        if (system.startsWith('Write out')) {
-          expect(parts.single, {'fileData': {'mimeType': 'audio/aac', 'fileUri': 'https://files/abc'}});
-          return '{"title":"Launch plan","lines":[{"who":"Priya","at":"0:01","text":"We launch on Friday."},{"who":"Speaker 2","at":"0:05","text":"I will write the notes."}]}';
+        if (system.startsWith('You write out')) {
+          expect(parts.first, {'fileData': {'mimeType': 'audio/aac', 'fileUri': 'https://files/abc'}});
+          expect('${(parts.last as Map)['text']}', contains('Transcribe all of it'));
+          return heard.removeAt(0);
         }
-        return '{"points":["Launch is on Friday"],"decisions":["Launch Friday"],"actions":[{"text":"Write the notes","who":"Speaker 2"}]}';
+        return '{"title":"Launch plan","points":["Launch is on Friday"],"decisions":["Launch Friday"],"actions":[{"text":"Write the notes","who":"Speaker 2"}]}';
       };
     });
     tearDown(() { generate = real; upload = realUp; unload = realUn; });
@@ -189,6 +191,20 @@ void main() {
       expect([m.status, m.title, m.lines.first.who, m.points.single, m.actions.single.text], ['done', 'Launch plan', 'Priya', 'Launch is on Friday', 'Write the notes']);
       expect(asked, contains('deleted files/abc'));
       expect(m.writeUp, contains('Priya: We launch on Friday.'));
+      expect(m.lines.last.text, 'I will write the notes. And send them tonight.');
+    });
+    test('turns are read with or without times, and loose lines join the turn before', () {
+      final t = parseTurns('```\n[1:02:03] **Priya**: Hello there.\nSpeaker 2: Hi. At 3:30 we meet.\nstill talking\n```');
+      expect([for (final l in t) '${l.at}|${l.who}|${l.text}'], ['1:02:03|Priya|Hello there.', '|Speaker 2|Hi. At 3:30 we meet. still talking']);
+    });
+    test('a transcript far too short for the recording is asked for again', () async {
+      heard..clear()..addAll(['[0:00] Speaker 1: Okay.', List.generate(120, (i) => '[0:${(i % 60).toString().padLeft(2, '0')}] Speaker 1: We talked about item number $i today.').join('\n')]);
+      s.putMeeting(Meeting(id: 'm', at: DateTime.now(), audio: '${dir.path}/m.aac', status: 'recorded', secs: 180));
+      await writeUp(s, 'm');
+      final m = s.load().meeting('m')!;
+      expect(asked.where((a) => a.startsWith('You write out')).length, 2);
+      expect(m.lines.length, 120);
+      expect(m.note, isEmpty);
     });
     test('when Gemini fails, the recording is kept to try again', () async {
       generate = (s, system, parts, {schema}) async => throw const AiError('No connection.');

@@ -51,7 +51,8 @@ class MeetingService : Service() {
             r.setAudioSource(MediaRecorder.AudioSource.MIC)
             r.setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS)
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            r.setAudioChannels(1); r.setAudioSamplingRate(16000); r.setAudioEncodingBitRate(32000)
+            // 44.1 kHz is what every phone's AAC encoder handles well. About 29 MB an hour.
+            r.setAudioChannels(1); r.setAudioSamplingRate(44100); r.setAudioEncodingBitRate(64000)
             r.setMaxDuration(3 * 3600 * 1000)
             r.setOnInfoListener { _, what, _ -> if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) finish() }
             r.setOutputFile(path); r.prepare(); r.start()

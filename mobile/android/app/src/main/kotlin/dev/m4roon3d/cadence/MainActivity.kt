@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -26,6 +27,7 @@ class MainActivity : FlutterActivity() {
     private var fileAnswer: MethodChannel.Result? = null
     private var saving = ""
     private var pending: Map<String, Any?>? = null
+    private var player: MediaPlayer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,6 +66,13 @@ class MainActivity : FlutterActivity() {
                 "openFile" -> { fileAnswer?.success(null); fileAnswer = result; pick(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 22) }
                 "askNotify" -> if (canNotify()) result.success(true) else { notifyAnswer?.success(false); notifyAnswer = result; requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9) }
                 "meetStart" -> if (!hasMic()) result.success(false) else { MeetingService.start(this, call.argument<String>("path")!!); result.success(true) }
+                "play" -> {
+                    player?.release(); player = null
+                    result.success(try {
+                        MediaPlayer().apply { setDataSource(call.argument<String>("path")); prepare(); setOnCompletionListener { c.invokeMethod("played", null); it.release(); if (player === it) player = null }; start() }.also { player = it }.duration / 1000.0
+                    } catch (_: Exception) { null })
+                }
+                "stopPlay" -> { player?.release(); player = null; result.success(null) }
                 "meetStop" -> { MeetingService.stop(this); result.success(null) }
                 "meetState" -> result.success(mapOf("path" to MeetingService.file, "since" to MeetingService.since))
                 "remind" -> { Remind.set(this, call.argument<String>("id")!!, call.argument<Number>("at")!!.toLong()); result.success(null) }
@@ -148,7 +157,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() { TalkWidget.update(this); super.onPause() }
-    override fun onDestroy() { if (MeetingService.onStopped != null && isFinishing) MeetingService.onStopped = null; end(); super.onDestroy() }
+    override fun onDestroy() {
+        player?.release(); player = null if (MeetingService.onStopped != null && isFinishing) MeetingService.onStopped = null; end(); super.onDestroy() }
 
     companion object { const val TALK = "dev.m4roon3d.cadence.TALK"; const val MEET = "dev.m4roon3d.cadence.MEET"; const val TODOS = "dev.m4roon3d.cadence.TODOS" }
 }
