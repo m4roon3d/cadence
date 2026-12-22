@@ -22,7 +22,7 @@ const _pillSize = Size(420, 76);
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (!Win.firstCopy()) exit(0);
+  if (!await Win.firstCopy()) exit(0);
   await windowManager.ensureInitialized();
   await hotKeyManager.unregisterAll();
   final dir = '${Platform.environment['APPDATA'] ?? Directory.systemTemp.path}\\Cadence';
@@ -64,8 +64,8 @@ class _DeskState extends State<Desk> with WindowListener, TrayListener {
   final key = TextEditingController(), word = TextEditingController();
   Phase phase = Phase.idle;
   bool pill = false, settingsOpen = true;
-  int target = 0;
-  String place = 'message', title = '', note = '', path = '';
+  Object? target;
+  String place = 'message', window = '', note = '', path = '';
   DateTime started = DateTime.now();
   double level = 0;
   Offset? lastPos;
@@ -139,8 +139,8 @@ class _DeskState extends State<Desk> with WindowListener, TrayListener {
       return;
     }
     target = Win.foreground();
-    title = Win.title(target);
-    place = placeForTitle(title);
+    window = Win.title(target);
+    place = placeForTitle(window);
     path = '${s.dir}\\clips\\${DateTime.now().millisecondsSinceEpoch}.wav';
     await rec.start(const RecordConfig(encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1), path: path);
     started = DateTime.now();
