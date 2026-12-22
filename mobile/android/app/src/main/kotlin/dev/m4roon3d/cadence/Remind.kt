@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 
 /** Reminders that ring even when Cadence is closed. */
 object Remind {
@@ -21,6 +22,7 @@ object Remind {
     fun exact(c: Context) = Build.VERSION.SDK_INT < 31 || c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
     fun set(c: Context, id: String, at: Long) {
+        Log.d("CadenceRemind", "set $id in ${(at - System.currentTimeMillis()) / 1000}s exact=${exact(c)}")
         if (at <= System.currentTimeMillis()) return
         val am = c.getSystemService(AlarmManager::class.java)
         if (exact(c)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, fire(c, id)) else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, fire(c, id))
@@ -42,6 +44,7 @@ object Remind {
 
     fun handle(c: Context, i: Intent) {
         val id = i.getStringExtra("id") ?: ""
+        Log.d("CadenceRemind", "${i.action} $id")
         val n = c.getSystemService(NotificationManager::class.java)
         when (i.action) {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> restore(c)
@@ -52,7 +55,7 @@ object Remind {
                 set(c, id, at); n.cancel(id.hashCode())
             }
             FIRE -> {
-                val t = Data.todo(Data.read(c), id) ?: return
+                val t = Data.todo(Data.read(c), id) ?: run { Log.d("CadenceRemind", "no such to-do"); return }
                 if (t.optBoolean("done")) return
                 if (Build.VERSION.SDK_INT >= 33 && c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
                 n.createNotificationChannel(NotificationChannel("reminders", "Reminders", NotificationManager.IMPORTANCE_HIGH))
