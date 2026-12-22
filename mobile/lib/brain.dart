@@ -356,13 +356,14 @@ Future<void> writeUp(Store s, String id) async {
     try {
       if (m.lines.isEmpty) {
         final fake = kDebugMode && s.key == 'try';
-        final (uri, name) = fake ? ('', '') : await upload(s, m.audio, 'audio/aac');
+        final (uri, name) = fake ? ('', '') : await upload(s, m.audio, m.mime);
         try {
-          final audio = fake ? <String, Object>{'text': 'test'} : <String, Object>{'fileData': {'mimeType': 'audio/aac', 'fileUri': uri}};
+          final audio = fake ? <String, Object>{'text': 'test'} : <String, Object>{'fileData': {'mimeType': m.mime, 'fileUri': uri}};
           final mins = m.secs / 60, length = m.secs > 0 ? 'The recording is ${clockText(m.secs)} long. ' : '';
+          final who = m.people.isEmpty ? '' : ' People invited, who may speak: ${m.people.map((p) => p.name).where((n) => n.isNotEmpty).join(', ')}. Use these names when you can tell who is speaking.';
           Future<List<Line>> listen(String extra) async => parseTurns(await generate(s, _transcribe, [
                 audio,
-                {'text': '${length}Transcribe all of it, every sentence from the first word to the last. Do not summarise or skip anything.$extra'},
+                {'text': '${length}Transcribe all of it, every sentence from the first word to the last. Do not summarise or skip anything.$who$extra'},
               ]));
           var lines = await listen('');
           // Too few words for the length means Gemini stopped early. Ask once more, more firmly, and keep the fuller one.
@@ -382,7 +383,7 @@ Future<void> writeUp(Store s, String id) async {
         return;
       }
       const list = {'type': 'ARRAY', 'items': {'type': 'STRING'}};
-      final r = jsonDecode(await generate(s, 'Summarise this meeting for the person who recorded it. Use only what is in the transcript. "title" is a short name for the meeting, a few words. "points" are the main things discussed, a few short lines. If nothing was decided or assigned, return empty lists. "who" is a name from the transcript, or an empty string if nobody was named. Write in the main language of the transcript.', [
+      final r = jsonDecode(await generate(s, m.voice ? 'Summarise this voice message for the person who received it. Use only what is in it. "title" is a few words on what it is about. "points" is the gist in one or two short sentences. "decisions" is empty. "actions" are things the sender asks the listener to do; "who" is empty. Write in the main language of the message.' : 'Summarise this meeting for the person who recorded it. Use only what is in the transcript. "title" is a short name for the meeting, a few words. "points" are the main things discussed, a few short lines. If nothing was decided or assigned, return empty lists. "who" is a name from the transcript, or an empty string if nobody was named. Write in the main language of the transcript.', [
         {'text': '<transcript>\n${m.lines.map((l) => '${l.who.isEmpty ? '' : '${l.who}: '}${l.text}').join('\n')}\n</transcript>'},
       ], schema: {
         'type': 'OBJECT',

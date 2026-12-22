@@ -63,4 +63,20 @@ adb shell dumpsys alarm | grep -B1 -A2 "dev.m4roon3d.cadence" | grep -v "^--" | 
 adb shell am start -n $P/.ReadActivity -a android.intent.action.PROCESS_TEXT -t text/plain --es android.intent.extra.PROCESS_TEXT "'Hi team, the launch moves to Friday because the payments review is not done. Please send your notes by Thursday evening.'"; shot 24-read 5
 press Summarise; shot 25-summary 6
 echo "READ $(adb shell cmd package query-activities -a android.intent.action.PROCESS_TEXT -t text/plain | grep -c 'dev.m4roon3d.cadence')"
+# ---- Voice notes and imported audio ----
+if command -v ffmpeg >/dev/null; then
+  adb shell pm grant $P android.permission.READ_MEDIA_AUDIO
+  ffmpeg -loglevel error -f lavfi -i "sine=frequency=330:duration=6" -c:a libopus /tmp/note.ogg -y && adb push /tmp/note.ogg /sdcard/Music/note.ogg >/dev/null
+  ffmpeg -loglevel error -f lavfi -i "sine=frequency=330:duration=8" -c:a aac /tmp/call.m4a -y && adb push /tmp/call.m4a /sdcard/Music/call.m4a >/dev/null
+  for f in note.ogg call.m4a; do adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/$f >/dev/null; done; sleep 4
+  for f in note.ogg call.m4a; do
+    ID=$(adb shell content query --uri content://media/external/audio/media --projection _id:_display_name | grep "$f" | sed -E 's/.*_id=([0-9]+).*/\1/' | head -1 | tr -d '\r')
+    T=$([ $f = note.ogg ] && echo audio/ogg || echo audio/mp4)
+    echo "SHARE $f id=$ID"
+    adb shell am start -n $P/.MainActivity -a android.intent.action.SEND -t $T --eu android.intent.extra.STREAM content://media/external/audio/media/$ID --grant-read-uri-permission; shot 26-$f 8
+  done
+  adb logcat -d -s CadenceImport | tail -4 | sed "s/^/IMPLOG /"
+  echo "IMPORTS $(adb shell run-as $P cat files/cadence.json | grep -o '"kind":"[a-z]*","mime":"[a-z/]*"' | tr '\n' ' ')"
+  adb shell input keyevent BACK
+fi
 adb logcat -d | grep -E "FATAL|AndroidRuntime: |E/.*cadence|E flutter" | grep -v "VM exiting\|Calling main\|START\|Using default\|lock prof\|Shutting" | tail -30

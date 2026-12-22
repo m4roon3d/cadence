@@ -77,6 +77,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           say(context, 'Got it. Talk now, or use the Cadence keyboard in the chat, and your reply will answer it.');
         }
         if (m['talk'] == true) talk();
+        if (m['importing'] == true) say(context, 'Bringing in the recording…');
+        if (m['imported'] is Map) imported(m['imported'] as Map);
         final to = {'meetings': 1, 'todos': 2}[m['tab']];
         if (to != null) setState(() { tab = to; meetNow = m['start'] == true; });
       });
@@ -90,6 +92,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     status = await Phone.it.status();
     if (mounted) setState(() {});
     await settleMeetings(s, changed: () { if (mounted) setState(() => s.load()); });
+  }
+
+  /// A voice note or recording shared from another app.
+  Future<void> imported(Map a) async {
+    if (s.key.isEmpty) { say(context, 'Add your Gemini key in Settings so Cadence can write up recordings.'); return; }
+    final m = await bringIn(s, a, changed: () { if (mounted) setState(() => s.load()); });
+    if (!mounted) return;
+    if (m == null) { say(context, 'That recording couldn’t be read.'); return; }
+    setState(() => tab = 1);
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MeetingScreen(s, m.id)));
+    if (mounted) setState(() {});
   }
 
   bool talking = false;
@@ -172,7 +185,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               IconButton(tooltip: 'Settings', onPressed: settings, icon: const Icon(Icons.settings_outlined)),
             ]),
             Padding(padding: const EdgeInsets.only(right: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: switch (tab) {
-              1 => [MeetingsPane(s, key: ValueKey(meetNow), start: meetNow, settings: settings)],
+              1 => [MeetingsPane(s, key: ValueKey(meetNow), start: meetNow, settings: settings, calendar: status['calendar'] ?? true)],
               2 => [TodosPane(s, status)],
               3 => wordsTab(l),
               _ => dictate(l),

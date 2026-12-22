@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:cadence/brain.dart';
+import 'package:cadence/meetings.dart';
+import 'package:cadence/minutes.dart';
 import 'package:cadence/cleanup.dart';
 import 'package:cadence/main.dart';
 import 'package:cadence/settings.dart';
@@ -164,10 +166,10 @@ void main() {
   group('meetings', () {
     final real = generate, realUp = upload, realUn = unload;
     late Store s;
-    final asked = <String>[], heard = <String>[];
+    final asked = <String>[], heard = <String>[], mimes = <String>[];
     setUp(() {
       asked.clear();
-      heard..clear()..add('[0:01] Priya: We launch on Friday.\n[0:05] Speaker 2: I will write the notes.\nAnd send them tonight.');
+      heard..clear()..addAll(List.filled(2, '[0:01] Priya: We launch on Friday.\n[0:05] Speaker 2: I will write the notes.\nAnd send them tonight.'));
       s = Store(dir.path).load()..set('key', 'k');
       File('${dir.path}/m.aac').writeAsBytesSync(List.filled(4000, 1));
       upload = (s, path, mime) async => ('https://files/abc', 'files/abc');
@@ -175,7 +177,8 @@ void main() {
       generate = (s, system, parts, {schema}) async {
         asked.add(system);
         if (system.startsWith('You write out')) {
-          expect(parts.first, {'fileData': {'mimeType': 'audio/aac', 'fileUri': 'https://files/abc'}});
+          expect(((parts.first as Map)['fileData'] as Map)['fileUri'], 'https://files/abc');
+          mimes.add('${((parts.first as Map)['fileData'] as Map)['mimeType']}');
           expect('${(parts.last as Map)['text']}', contains('Transcribe all of it'));
           return heard.removeAt(0);
         }
@@ -205,6 +208,46 @@ void main() {
       expect(asked.where((a) => a.startsWith('You write out')).length, 2);
       expect(m.lines.length, 120);
       expect(m.note, isEmpty);
+    });
+    test('minutes, as text and as a document Word opens', () async {
+      s.putMeeting(Meeting(id: 'm', at: DateTime(2026, 12, 22, 16, 5), audio: '${dir.path}/m.aac', status: 'recorded', secs: 125));
+      await writeUp(s, 'm');
+      generate = (s, system, parts, {schema}) async {
+        expect(system, startsWith('Write formal minutes'));
+        expect('${(parts.single as Map)['text']}', contains('Priya: We launch on Friday.'));
+        return '{"attendees":["Priya","Speaker 2"],"purpose":"Plan the launch.","topics":[{"topic":"Launch date","notes":["Friday it is"]}],"decisions":["Launch Friday"],"actions":[{"task":"Send notes","owner":"Speaker 2","due":"tonight"}],"next":""}';
+      };
+      final x = await minutesFor(s, s.meeting('m')!);
+      final m = s.load().meeting('m')!;
+      expect(m.minutes!.topics.single.topic, 'Launch date');
+      final t = minutesText(m, x);
+      expect(t, allOf(contains('Date: 22 Dec 2026, 4:05 pm'), contains('Length: 2:05'), contains('1. Launch date'), contains('Send notes (owner: Speaker 2) (due: tonight)')));
+      final r = minutesRtf(m, x);
+      expect(r, allOf(startsWith(r'{\rtf1'), endsWith('}'), contains(r'\cell'), contains('Launch date')));
+      expect(rtfText(r'a{b}\ ಕನ್ನಡ'), r'a\{b\}\\ \u3221?\u3240?\u3277?\u3240?\u3233?');
+    });
+    test('a speaker named once is named everywhere', () async {
+      s.putMeeting(Meeting(id: 'm', at: DateTime.now(), audio: '${dir.path}/m.aac', status: 'recorded'));
+      await writeUp(s, 'm');
+      final m = s.load().meeting('m')!..minutes = Minutes(attendees: ['Speaker 2'], actions: [(task: 'Notes', owner: 'Speaker 2', due: '')]);
+      m.rename('Speaker 2', 'Ravi');
+      expect([m.lines.last.who, m.actions.single.who, m.minutes!.attendees.single, m.minutes!.actions.single.owner], ['Ravi', 'Ravi', 'Ravi', 'Ravi']);
+      expect(m.speakers, ['Priya', 'Ravi']);
+    });
+    test('a shared voice note is written up as one, and questions are answered from what is kept', () async {
+      heard..clear()..addAll(List.filled(2, '[0:00] Speaker 1: Can you pick up milk on the way home?'));
+      File('${dir.path}/v.ogg').writeAsBytesSync(List.filled(3000, 1));
+      final m = await bringIn(s, {'audio': '${dir.path}/v.ogg', 'mime': 'audio/ogg', 'secs': 6.0});
+      expect(m!.voice, true);
+      for (var i = 0; i < 50 && s.load().meeting(m.id)!.status != 'done'; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      final v = s.load().meeting(m.id)!;
+      expect(v.status, 'done');
+      expect(asked.any((a) => a.startsWith('Summarise this voice message')), true);
+      expect(mimes.last, 'audio/ogg');
+      expect(askCorpus(s), allOf(contains('Voice note: Launch plan'), contains('pick up milk')));
+      expect(await bringIn(s, {'failed': true}), isNull);
     });
     test('when Gemini fails, the recording is kept to try again', () async {
       generate = (s, system, parts, {schema}) async => throw const AiError('No connection.');

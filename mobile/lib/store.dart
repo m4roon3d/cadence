@@ -35,8 +35,11 @@ class Line {
   final String who, at, text;
 }
 
+typedef Person = ({String name, String email});
+typedef Task = ({String text, String who});
+
 class Meeting {
-  Meeting({required this.id, required this.at, this.title = '', this.secs = 0, this.audio = '', this.status = 'recording', this.note = '', this.lines = const [], this.points = const [], this.decisions = const [], this.actions = const []});
+  Meeting({required this.id, required this.at, this.title = '', this.secs = 0, this.audio = '', this.status = 'recording', this.note = '', this.lines = const [], this.points = const [], this.decisions = const [], this.actions = const [], this.kind = 'meeting', this.mime = 'audio/aac', this.people = const [], this.minutes});
   factory Meeting.from(Map<String, dynamic> m) {
     List<String> strs(Object? x) => x is List ? x.map((e) => '$e').toList() : [];
     List<Map> maps(Object? x) => x is List ? x.whereType<Map>().toList() : [];
@@ -44,20 +47,42 @@ class Meeting {
       id: '${m['id']}', at: DateTime.fromMillisecondsSinceEpoch((m['at'] as num?)?.toInt() ?? 0), title: '${m['title'] ?? ''}', secs: (m['secs'] as num?)?.toDouble() ?? 0, audio: '${m['audio'] ?? ''}', status: '${m['status'] ?? 'recorded'}', note: '${m['note'] ?? ''}',
       lines: [for (final l in maps(m['lines'])) Line('${l['who'] ?? ''}', '${l['at'] ?? ''}', '${l['text'] ?? ''}')],
       points: strs(m['points']), decisions: strs(m['decisions']), actions: [for (final a in maps(m['actions'])) (text: '${a['text'] ?? ''}', who: '${a['who'] ?? ''}')],
+      kind: '${m['kind'] ?? 'meeting'}', mime: '${m['mime'] ?? 'audio/aac'}',
+      people: [for (final p in maps(m['people'])) (name: '${p['name'] ?? ''}', email: '${p['email'] ?? ''}')],
+      minutes: m['minutes'] is Map ? Minutes.from(Map<String, dynamic>.from(m['minutes'] as Map)) : null,
     );
   }
   final String id;
   final DateTime at;
-  String title, audio, status, note;
+  String title, audio, status, note, kind, mime;
   double secs;
   List<Line> lines;
   List<String> points, decisions;
-  List<({String text, String who})> actions;
-  String get name => title.isNotEmpty ? title : 'Meeting';
+  List<Task> actions;
+  /// Who was invited, from the calendar.
+  List<Person> people;
+  Minutes? minutes;
+  bool get voice => kind == 'voice';
+  String get name => title.isNotEmpty ? title : voice ? 'Voice note' : 'Meeting';
+  List<String> get speakers => {for (final l in lines) if (l.who.isNotEmpty) l.who}.toList();
   Map<String, dynamic> toJson() => {
-        'id': id, 'at': at.millisecondsSinceEpoch, 'title': title, 'secs': secs, 'audio': audio, 'status': status, 'note': note,
+        'id': id, 'at': at.millisecondsSinceEpoch, 'title': title, 'secs': secs, 'audio': audio, 'status': status, 'note': note, 'kind': kind, 'mime': mime,
         'lines': [for (final l in lines) {'who': l.who, 'at': l.at, 'text': l.text}], 'points': points, 'decisions': decisions, 'actions': [for (final a in actions) {'text': a.text, 'who': a.who}],
+        'people': [for (final p in people) {'name': p.name, 'email': p.email}], 'minutes': minutes?.toJson(),
       };
+
+  /// Calls a speaker by their name everywhere in this meeting.
+  void rename(String from, String to) {
+    String swap(String t) => t == from ? to : t;
+    lines = [for (final l in lines) Line(swap(l.who), l.at, l.text)];
+    actions = [for (final a in actions) (text: a.text, who: swap(a.who))];
+    final x = minutes;
+    if (x != null) {
+      x.attendees = [for (final a in x.attendees) swap(a)];
+      x.actions = [for (final a in x.actions) (task: a.task, owner: swap(a.owner), due: a.due)];
+    }
+  }
+
   /// Plain text for copying or sharing.
   String get writeUp => [
         name,
@@ -66,6 +91,33 @@ class Meeting {
         if (actions.isNotEmpty) 'Action items\n${actions.map((a) => '• ${a.text}${a.who.isEmpty ? '' : ' (${a.who})'}').join('\n')}',
         if (lines.isNotEmpty) 'Transcript\n${lines.map((l) => '${l.who.isEmpty ? '' : '${l.who}: '}${l.text}').join('\n')}',
       ].join('\n\n');
+}
+
+typedef Topic = ({String topic, List<String> notes});
+typedef Owned = ({String task, String owner, String due});
+
+/// Formal minutes of a meeting.
+class Minutes {
+  Minutes({this.attendees = const [], this.purpose = '', this.topics = const [], this.decisions = const [], this.actions = const [], this.next = ''});
+  factory Minutes.from(Map<String, dynamic> m) {
+    List<String> strs(Object? x) => x is List ? x.map((e) => '$e'.trim()).where((e) => e.isNotEmpty).toList() : [];
+    List<Map> maps(Object? x) => x is List ? x.whereType<Map>().toList() : [];
+    return Minutes(
+      attendees: strs(m['attendees']), purpose: '${m['purpose'] ?? ''}'.trim(),
+      topics: [for (final t in maps(m['topics'])) if ('${t['topic'] ?? ''}'.trim().isNotEmpty) (topic: '${t['topic']}'.trim(), notes: strs(t['notes']))],
+      decisions: strs(m['decisions']),
+      actions: [for (final a in maps(m['actions'])) if ('${a['task'] ?? ''}'.trim().isNotEmpty) (task: '${a['task']}'.trim(), owner: '${a['owner'] ?? ''}'.trim(), due: '${a['due'] ?? ''}'.trim())],
+      next: '${m['next'] ?? ''}'.trim(),
+    );
+  }
+  List<String> attendees, decisions;
+  String purpose, next;
+  List<Topic> topics;
+  List<Owned> actions;
+  Map<String, dynamic> toJson() => {
+        'attendees': attendees, 'purpose': purpose, 'topics': [for (final t in topics) {'topic': t.topic, 'notes': t.notes}], 'decisions': decisions,
+        'actions': [for (final a in actions) {'task': a.task, 'owner': a.owner, 'due': a.due}], 'next': next,
+      };
 }
 
 const places = {'message': 'Message', 'email': 'Email', 'note': 'Note', 'code': 'Code'};
