@@ -148,7 +148,7 @@ class MeetingScreen extends StatefulWidget {
 
 class _MeetingScreenState extends State<MeetingScreen> {
   late final name = TextEditingController(text: widget.store.meeting(widget.id)?.title ?? '');
-  bool transcript = false;
+  bool transcript = false, playing = false;
   Timer? poll;
   Store get s => widget.store;
 
@@ -161,6 +161,8 @@ class _MeetingScreenState extends State<MeetingScreen> {
   @override
   void dispose() {
     poll?.cancel();
+    if (playing) Phone.it.stopPlay();
+    Phone.it.onPlayed = null;
     final m = s.load().meeting(widget.id);
     if (m != null && name.text.trim() != m.title && name.text.trim().isNotEmpty) s.putMeeting(m..title = name.text.trim());
     name.dispose();
@@ -185,6 +187,11 @@ class _MeetingScreenState extends State<MeetingScreen> {
     Widget dot(String t) => Padding(padding: const EdgeInsets.only(bottom: 8), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Padding(padding: const EdgeInsets.only(top: 10, right: 10), child: Container(width: 5, height: 5, decoration: BoxDecoration(color: l.dim, shape: BoxShape.circle))), Expanded(child: Text(t))]));
     return Scaffold(
       appBar: AppBar(backgroundColor: l.bg, surfaceTintColor: Colors.transparent, actions: [
+        if (m.status == 'done' && File(m.audio).existsSync())
+          IconButton(tooltip: 'Write it up again', icon: const Icon(Icons.refresh_rounded), onPressed: () {
+            s.putMeeting(m..lines = []..points = []..decisions = []..actions = []..status = 'recorded'..note = '');
+            again(m);
+          }),
         IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline_rounded), onPressed: () async {
           final yes = await showDialog<bool>(context: context, builder: (c) => AlertDialog(backgroundColor: l.raise, title: Text('Delete this meeting?', style: title(22)), content: const Text('The recording, transcript and recap are removed from this phone.'), actions: [Pill('Keep it', () => Navigator.pop(c, false)), Pill('Delete', () => Navigator.pop(c, true), color: l.bad)]));
           if (yes != true) return;
@@ -194,14 +201,29 @@ class _MeetingScreenState extends State<MeetingScreen> {
       ]),
       body: ListView(padding: const EdgeInsets.fromLTRB(22, 0, 22, 40), children: [
         TextField(controller: name, style: title(28), decoration: const InputDecoration(hintText: 'Meeting', filled: false, contentPadding: EdgeInsets.zero, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none)),
-        Text([dayAndTime(m.at), if (m.secs > 0) clock(m.secs)].join(', '), style: type(15, color: l.dim)),
+        Text([dayAndTime(m.at), if (m.secs > 0) clock(m.secs), if (File(m.audio).existsSync()) '${(File(m.audio).lengthSync() / 1e6).toStringAsFixed(1)} MB'].join(', '), style: type(15, color: l.dim)),
+        if (File(m.audio).existsSync()) ...[
+          const SizedBox(height: 12),
+          Align(alignment: Alignment.centerLeft, child: Pill(playing ? 'Stop playing' : 'Play recording', () async {
+            if (playing) {
+              await Phone.it.stopPlay();
+              setState(() => playing = false);
+              return;
+            }
+            Phone.it.onPlayed = () { if (mounted) setState(() => playing = false); };
+            final secs = await Phone.it.play(m.audio);
+            if (!context.mounted) return;
+            if (secs == null) { say(context, 'This recording can’t be played. It may be empty.'); return; }
+            setState(() => playing = true);
+          }, icon: playing ? Icons.stop_rounded : Icons.play_arrow_rounded)),
+        ],
         if (m.status == 'working' || m.status == 'recorded') ...[
           const SizedBox(height: 30), const LinearProgressIndicator(), const SizedBox(height: 12),
           Text(m.lines.isEmpty ? 'Gemini is listening to the recording. A long meeting can take a few minutes. You can leave this screen.' : 'Writing the recap.', style: type(16, color: l.dim)),
         ],
         if (m.status == 'failed') ...[
           const SizedBox(height: 20), Text(m.note), const SizedBox(height: 10),
-          Align(alignment: Alignment.centerLeft, child: Pill('Try again', () => again(m), icon: Icons.refresh_rounded, solid: true)),
+          Align(alignment: Alignment.centerLeft, child: Pill('Write it up again', () => again(m), icon: Icons.refresh_rounded, solid: true)),
         ],
         if (m.status == 'done') ...[
           const SizedBox(height: 16),

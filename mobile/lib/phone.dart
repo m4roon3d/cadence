@@ -12,6 +12,7 @@ class Phone {
         case 'failed': onFailed?.call('$a');
         case 'intent': onIntent?.call(a as Map);
         case 'meetingStopped': onMeetingStopped?.call('$a');
+        case 'played': onPlayed?.call();
       }
     });
   }
@@ -24,6 +25,10 @@ class Phone {
   void Function(String message)? onFailed;
   void Function(Map m)? onIntent;
   void Function(String path)? onMeetingStopped;
+  void Function()? onPlayed;
+  /// Plays a recording. Returns its length in seconds, or null if it can't be played.
+  Future<double?> play(String path) => _c.invokeMethod<double>('play', {'path': path});
+  Future<void> stopPlay() => _c.invokeMethod('stopPlay');
 
   Future<bool> askNotify() async => await _c.invokeMethod<bool>('askNotify') ?? false;
   Future<bool> meetStart(String path) async => await _c.invokeMethod<bool>('meetStart', {'path': path}) ?? false;
