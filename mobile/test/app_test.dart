@@ -169,7 +169,7 @@ void main() {
     final asked = <String>[], heard = <String>[];
     setUp(() {
       asked.clear();
-      heard..clear()..add('[0:01] Priya: We launch on Friday.\n[0:05] Speaker 2: I will write the notes.\nAnd send them tonight.');
+      heard..clear()..addAll(List.filled(2, '[0:01] Priya: We launch on Friday.\n[0:05] Speaker 2: I will write the notes.\nAnd send them tonight.'));
       s = Store(dir.path).load()..set('key', 'k');
       File('${dir.path}/m.aac').writeAsBytesSync(List.filled(4000, 1));
       upload = (s, path, mime) async => ('https://files/abc', 'files/abc');
@@ -234,12 +234,13 @@ void main() {
       expect(m.speakers, ['Priya', 'Ravi']);
     });
     test('a shared voice note is written up as one, and questions are answered from what is kept', () async {
-      heard..clear()..add('[0:00] Speaker 1: Can you pick up milk on the way home?');
+      heard..clear()..addAll(List.filled(2, '[0:00] Speaker 1: Can you pick up milk on the way home?'));
       File('${dir.path}/v.ogg').writeAsBytesSync(List.filled(3000, 1));
       final m = await bringIn(s, {'audio': '${dir.path}/v.ogg', 'mime': 'audio/ogg', 'secs': 6.0});
       expect(m!.voice, true);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await writeUp(s, m.id);
+      for (var i = 0; i < 50 && s.load().meeting(m.id)!.status != 'done'; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
       final v = s.load().meeting(m.id)!;
       expect(v.status, 'done');
       expect(asked.any((a) => a.startsWith('Summarise this voice message')), true);
