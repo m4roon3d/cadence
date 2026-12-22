@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:cadence/brain.dart';
+import 'package:cadence/journal.dart';
 import 'package:cadence/meetings.dart';
 import 'package:cadence/minutes.dart';
 import 'package:cadence/cleanup.dart';
@@ -157,6 +158,54 @@ void main() {
       expect(s.load().todos.single.done, true);
       s.removeTodo('1');
       expect(s.load().todos, isEmpty);
+    });
+  });
+  group('batch two', () {
+    test('a name they correct is learned, a rewritten sentence is not', () {
+      expect(wordsLearned('Send the deck to Shreyas by Friday.', 'Send the deck to Shreyaas by Friday.').map((w) => '${w.heard}>${w.term}'), ['Shreyas>Shreyaas']);
+      expect(wordsLearned('We use kubernetes now', 'We use Kubernetes now'), isEmpty);
+      expect(wordsLearned('Deploy on gke today', 'Deploy on GKE today').map((w) => w.term), ['GKE']);
+      expect(wordsLearned('I will call you later', 'Talk soon, I have a meeting at the moment'), isEmpty);
+      expect(wordsLearned('Meet at the cafe', 'Meet at the cafe'), isEmpty);
+    });
+    test('stats count this week, the time saved and the streak', () {
+      final now = DateTime(2026, 12, 22, 20);
+      Entry e(int daysAgo, String text, double secs) => Entry(id: '$daysAgo$text', at: now.subtract(Duration(days: daysAgo, hours: 1)), text: text, secs: secs);
+      final all = [e(0, List.filled(400, 'word').join(' '), 120), e(1, 'hi there', 2), e(2, 'more words', 2), e(4, 'old', 1), e(9, 'way back', 1)];
+      final x = stats(all, now);
+      expect([x.words, x.saved, x.streak], [405, 8, 3]);
+      expect(stats([e(1, 'yesterday only', 2)], now).streak, 1);
+      expect(stats([], now).streak, 0);
+    });
+    test('the journal prompt is the same all day and changes the next', () {
+      expect(promptFor(DateTime(2026, 12, 22, 7)), promptFor(DateTime(2026, 12, 22, 23)));
+      expect(promptFor(DateTime(2026, 12, 22)), isNot(promptFor(DateTime(2026, 12, 23))));
+    });
+    test('spoken edits change only what was selected, and need a key', () async {
+      final real = generate;
+      final s = Store(dir.path).load()..set('key', 'k');
+      generate = (s, system, parts, {schema}) async {
+        expect(system, startsWith('Change the text as the person asks'));
+        expect('${(parts.single as Map)['text']}', allOf(contains('<text>\nsorry i cant come today\n</text>'), contains('What they said: make it polite')));
+        return 'I’m sorry, I won’t be able to make it today.';
+      };
+      addTearDown(() => generate = real);
+      expect((await answer('edit', {'dir': dir.path, 'text': 'sorry i cant come today', 'raw': 'make it polite'}))['text'], 'I’m sorry, I won’t be able to make it today.');
+      expect((await answer('edit', {'dir': dir.path, 'text': 'x', 'raw': ''}))['note'], contains('didn’t hear'));
+      s.set('key', '');
+      expect((await answer('edit', {'dir': dir.path, 'text': 'x', 'raw': 'shorter'}))['note'], contains('Gemini key'));
+    });
+    test('the week in the journal is read back kindly, and only journal entries go', () async {
+      final real = generate;
+      final s = Store(dir.path).load()..set('key', 'k');
+      s.put(Entry(id: '1', at: DateTime.now(), text: 'Good day at work #journal'));
+      s.put(Entry(id: '2', at: DateTime.now(), text: 'Message to Ravi about lunch'));
+      String sent = '';
+      generate = (s, system, parts, {schema}) async { sent = '${(parts.single as Map)['text']}'; return 'A steady week.'; };
+      addTearDown(() => generate = real);
+      expect(await weekInReview(s), 'A steady week.');
+      expect(sent, allOf(contains('Good day at work'), isNot(contains('Ravi'))));
+      expect(journaledToday(s), true);
     });
   });
   test('hashtags become tags', () {

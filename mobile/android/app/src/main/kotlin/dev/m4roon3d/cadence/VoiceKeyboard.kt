@@ -73,6 +73,8 @@ class VoiceKeyboard : InputMethodService() {
     private var shared = "" // a message shared to Cadence to reply to
     private var copied = "" // a message on the clipboard
     private var replying = false
+    private var editing = "" // selected text that what is said will change
+    private var picked = false // whether text is selected right now
     private var held = false // talking while the microphone is held
     private val reply get() = if (replying) shared.ifEmpty { copied } else ""
 
@@ -181,7 +183,7 @@ class VoiceKeyboard : InputMethodService() {
         if (step == Step.REST || step == Step.OFF) { style = m["style"] as? String ?: style; draw() }
     }
 
-    private fun forget() { turn++; stopHearing(); heard = ""; text = ""; note = ""; before = -1; after = 0; tried.clear(); if (step != Step.OFF) step = Step.REST }
+    private fun forget() { turn++; stopHearing(); editing = ""; heard = ""; text = ""; note = ""; before = -1; after = 0; tried.clear(); if (step != Step.OFF) step = Step.REST }
     private fun stopHearing() { hearing?.cancel(); hearing = null }
     private fun go(s: Step) { step = s; draw() }
     private fun openApp() { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -201,6 +203,8 @@ class VoiceKeyboard : InputMethodService() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { note = "Allow the microphone in Cadence first."; draw(); openApp(); return }
         if (engine == "gemini" && !hasKey) { note = "Add your Gemini key in Cadence first."; draw(); return }
         val keepStyle = style; forget(); style = keepStyle
+        // With text selected, what is said is an instruction for it: "make it shorter", "put it in Hindi".
+        editing = if (hasKey) currentInputConnection?.getSelectedText(0)?.toString()?.takeIf { it.isNotBlank() } ?: "" else ""
         val mine = turn
         go(Step.LISTEN); held = hold
         hearing = Hearing(this, object : Hearing.Events {
@@ -210,7 +214,7 @@ class VoiceKeyboard : InputMethodService() {
             override fun done(text: String?, wav: String?, seconds: Double) {
                 if (mine != turn) return
                 hearing = null; held = false
-                if (wav == null && text.isNullOrBlank()) { note = "Cadence didn't hear any words."; go(Step.REST) } else write(text, wav, seconds)
+                if (wav == null && text.isNullOrBlank()) { note = "Cadence didn't hear any words."; go(Step.REST) } else if (editing.isNotEmpty()) change(text, wav) else write(text, wav, seconds)
             }
         }).also { it.start(engine, lang, bias) }
     }
@@ -222,6 +226,23 @@ class VoiceKeyboard : InputMethodService() {
             text = m?.get("text") as? String ?: raw ?: ""; note = m?.get("note") as? String ?: ""; (m?.get("heard") as? String)?.let { if (it.isNotEmpty()) heard = it }
             if (text.isEmpty()) go(Step.REST) else { if (note.isEmpty()) tried[how] = text; go(Step.PREVIEW) }
         }
+    }
+
+    /** Changes the selected text the way the person asked. */
+    private fun change(raw: String?, wav: String?) {
+        val mine = ++turn; val was = editing; go(Step.THINK)
+        Brain.ask(this, "edit", mapOf("text" to was, "raw" to raw, "wav" to wav, "app" to app)) { m ->
+            if (mine != turn) return@ask
+            val t = m?.get("text") as? String ?: ""
+            note = m?.get("note") as? String ?: ""; editing = was; heard = was
+            if (t.isEmpty()) { if (note.isEmpty()) note = "Something went wrong. Try again."; editing = ""; go(Step.REST) } else { text = t; go(Step.PREVIEW) }
+        }
+    }
+
+    override fun onUpdateSelection(oldStart: Int, oldEnd: Int, newStart: Int, newEnd: Int, candStart: Int, candEnd: Int) {
+        super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, candStart, candEnd)
+        val now = newStart != newEnd
+        if (now != picked) { picked = now; if (step == Step.REST) draw() }
     }
 
     private fun choose(s: String) {
@@ -261,12 +282,12 @@ class VoiceKeyboard : InputMethodService() {
         line.beginBatchEdit()
         if (before >= 0) line.deleteSurroundingText(before, after)
         val last = if (before >= 0) null else line.getTextBeforeCursor(1, 0)?.lastOrNull()
-        val gap = if (last == null || last.isWhitespace() || last in "([{\"'“‘@#/") "" else " "
+        val gap = if (editing.isNotEmpty() || last == null || last.isWhitespace() || last in "([{\"'“‘@#/") "" else " "
         line.commitText(gap + text, 1)
         line.endBatchEdit()
         if (send) { buzz(); enter(true) }
         val answered = reply.isNotEmpty()
-        if (!secret) Brain.ask(this, "keep", mapOf("app" to app, "heard" to heard, "text" to text, "secs" to seconds, "replied" to answered)) { TalkWidget.update(this) }
+        if (!secret && editing.isEmpty()) Brain.ask(this, "keep", mapOf("app" to app, "heard" to heard, "text" to text, "secs" to seconds, "replied" to answered)) { TalkWidget.update(this) }
         else if (answered) Brain.ask(this, "unreply", emptyMap()) {}
         if (answered) { replying = false; shared = "" }
         forget(); go(Step.REST)
@@ -327,7 +348,7 @@ class VoiceKeyboard : InputMethodService() {
             background = touch(marigold, 41); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; setPadding(dp(23), dp(23), dp(23), dp(23))
             setOnLongClickListener { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); talk(true); true }
         }, LinearLayout.LayoutParams(dp(82), dp(82)))
-        addView(label(note.ifEmpty { "Tap and talk, or hold" }, 16f, if (note.isEmpty()) dim else ink).apply { gravity = Gravity.CENTER; maxLines = 3 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(11) })
+        addView(label(note.ifEmpty { if (picked && hasKey) "Say how to change what's selected" else "Tap and talk, or hold" }, 16f, if (note.isEmpty()) dim else ink).apply { gravity = Gravity.CENTER; maxLines = 3 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(11) })
         val them = shared.ifEmpty { copied }
         if (them.isNotEmpty() && hasKey) {
             val t = if (replying) "Replying to: ${them.replace('\n', ' ')}" else if (shared.isNotEmpty()) "Reply to the shared message" else "Reply to the copied message"
@@ -381,7 +402,7 @@ class VoiceKeyboard : InputMethodService() {
         page.addView(row(
             key(R.drawable.ic_close, "Discard") { forget(); go(Step.REST) } to size(54, 50),
             key(R.drawable.ic_mic, "Say it again") { talk() } to size(54, 50, 0f, 6),
-            pill(if (before >= 0) "Replace it" else "Put it in", ink, ground, 620) { insert() }.apply {
+            pill(if (before >= 0 || editing.isNotEmpty()) "Replace it" else "Put it in", ink, ground, 620) { insert() }.apply {
                 tag = "Insert"; textSize = 17f
                 if (before < 0) { setOnLongClickListener { insert(send = true); true }; contentDescription = "Put it in. Hold to send" }
             } to size(0, 50, 1f, 6)), size(MATCH_PARENT, 50))

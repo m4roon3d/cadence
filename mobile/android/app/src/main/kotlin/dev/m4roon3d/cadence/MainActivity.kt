@@ -82,6 +82,7 @@ class MainActivity : FlutterActivity() {
                 "stopPlay" -> { player?.release(); player = null; result.success(null) }
                 "meetStop" -> { MeetingService.stop(this); result.success(null) }
                 "meetState" -> result.success(mapOf("path" to MeetingService.file, "since" to MeetingService.since))
+                "brief" -> { Remind.brief(this); result.success(null) }
                 "remind" -> { Remind.set(this, call.argument<String>("id")!!, call.argument<Number>("at")!!.toLong()); result.success(null) }
                 "unremind" -> { Remind.cancel(this, call.argument<String>("id")!!); result.success(null) }
                 "exactAlarms" -> { if (Build.VERSION.SDK_INT >= 31) open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", packageName, null))); result.success(null) }

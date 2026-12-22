@@ -201,6 +201,9 @@ class Store {
   /// What the person wrote about how they like to sound.
   String get me => _s('me', '');
 
+  /// When the morning brief comes, like "8:30". Empty when it is off.
+  String get brief => _s('brief', '');
+
   /// Their own fixes to Gemini's wording, newest first.
   List<(String, String)> get examples => _list('examples').map((m) => ('${m['from'] ?? ''}', '${m['to'] ?? ''}')).where((e) => e.$1.isNotEmpty && e.$2.isNotEmpty).toList();
   void learn(String from, String to) => _edit('examples', (l) {

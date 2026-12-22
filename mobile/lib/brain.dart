@@ -216,6 +216,20 @@ Future<Map<String, Object?>> answer(String method, Map a) async {
     case 'unreply':
       s.set('reply', '');
       return {};
+    case 'edit':
+      if (s.key.isEmpty) return {'note': 'Add your Gemini key in Cadence to change text by voice.'};
+      try {
+        var ask = '${a['raw'] ?? ''}'.trim();
+        final wav = '${a['wav'] ?? ''}';
+        if (ask.isEmpty && wav.isNotEmpty) {
+          ask = (await _hear(s, wav, place, 'said', '')).$1.trim();
+          unawaited(File(wav).delete().then((_) {}, onError: (_) {}));
+        }
+        if (ask.isEmpty) return {'note': 'Cadence didn’t hear what to change.'};
+        return {'text': await editBy(s, '${a['text']}', ask)};
+      } on AiError catch (e) {
+        return {'note': e.message};
+      }
     case 'summarise':
       if (s.key.isEmpty) return {'note': 'Add your Gemini key in Cadence to get summaries.'};
       try {
@@ -412,3 +426,44 @@ Future<void> writeUp(Store s, String id) async {
 
 /// A short version of a long message, for reading aloud.
 Future<String> summarise(Store s, String text) => generate(s, 'Summarise this for someone who will hear it read aloud. Two to four short, plain sentences. Keep names, numbers, dates and anything they are asked to do. Use the same language as the text.', [{'text': '<text>\n$text\n</text>'}]);
+
+
+/// Changes text the way the person asked: "make it shorter", "more polite", "put it in Hindi".
+Future<String> editBy(Store s, String text, String ask) => generate(s, 'Change the text as the person asks. Keep everything they did not ask to change, including names, numbers and links. Return only the changed text, with no quotes or notes. If the request is not about changing the text, return the text as it is.', [
+      {'text': '<text>\n$text\n</text>\n\nWhat they said: $ask'},
+    ]);
+
+/// Words the person put in place of Gemini's, worth remembering: names and terms with capitals or digits.
+/// Each is a word swapped for one other word, so a rewritten sentence teaches nothing.
+List<Word> wordsLearned(String ai, String mine) {
+  List<String> split(String t) => t.split(RegExp(r'\s+')).map((w) => w.replaceAll(RegExp(r'^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$', unicode: true), '')).where((w) => w.isNotEmpty).toList();
+  final a = split(ai), b = split(mine);
+  if (a.isEmpty || b.isEmpty || (a.length - b.length).abs() > 3) return [];
+  // Longest common subsequence, then pair up single words that were swapped.
+  final n = a.length, m = b.length, d = List.generate(n + 1, (_) => List.filled(m + 1, 0));
+  for (var i = n - 1; i >= 0; i--) {
+    for (var j = m - 1; j >= 0; j--) {
+      d[i][j] = a[i] == b[j] ? d[i + 1][j + 1] + 1 : (d[i + 1][j] > d[i][j + 1] ? d[i + 1][j] : d[i][j + 1]);
+    }
+  }
+  final out = <Word>[];
+  var i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i] == b[j]) { i++; j++; continue; }
+    // One word out, one word in, then the texts agree again.
+    final swap = (i + 1 >= n || j + 1 >= m || a[i + 1] == b[j + 1]) && d[i + 1][j + 1] == d[i][j];
+    if (swap) {
+      final from = a[i], to = b[j];
+      final special = RegExp(r'\p{Lu}', unicode: true).hasMatch(to.substring(1)) || RegExp(r'\d').hasMatch(to) || (RegExp(r'^\p{Lu}', unicode: true).hasMatch(to) && j > 0);
+      // Only the first letter made a capital ("kubernetes" to "Kubernetes") is just the start of a sentence or a name already known.
+      final firstOnly = from.length == to.length && from.substring(1) == to.substring(1);
+      if (special && !firstOnly && from != to && to.length > 1 && to.length < 30) out.add(Word(to, from));
+      i++; j++;
+    } else if (d[i + 1][j] >= d[i][j + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return out;
+}
