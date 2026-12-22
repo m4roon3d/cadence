@@ -56,7 +56,25 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Store get s => widget.store;
 
   @override
-  void initState() { super.initState(); WidgetsBinding.instance.addObserver(this); refresh(); }
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    Phone.it.onIntent = arrived;
+    Phone.it.launch().then((m) { if (m != null) arrived(m); });
+    refresh();
+  }
+
+  /// Text shared from a chat becomes something to reply to. The tile and shortcut start talking.
+  void arrived(Map m) => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final t = '${m['text'] ?? ''}'.trim();
+        if (t.isNotEmpty) {
+          s.setReply(t.length > 6000 ? t.substring(0, 6000) : t);
+          setState(() => tab = 0);
+          say(context, 'Got it. Talk now, or use the Cadence keyboard in the chat, and your reply will answer it.');
+        }
+        if (m['talk'] == true) talk();
+      });
   @override
   void dispose() { WidgetsBinding.instance.removeObserver(this); for (final c in [term, heard, cue, body, trial]) { c.dispose(); } super.dispose(); }
   @override
@@ -68,7 +86,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  bool talking = false;
   Future<void> talk() async {
+    if (talking) return;
+    talking = true;
+    try {
+      await _talk();
+    } finally {
+      talking = false;
+    }
+  }
+
+  Future<void> _talk() async {
     if (!(status['mic'] ?? false) && !await Phone.it.askMic()) {
       if (mounted) say(context, 'Cadence needs the microphone. Turn it on under Permissions.');
       await Phone.it.openApp();
@@ -79,7 +108,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final f = await Navigator.of(context).push<Finished>(PageRouteBuilder(transitionDuration: const Duration(milliseconds: 220), pageBuilder: (_, _, _) => RecordScreen(s), transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child)));
     await refresh();
     if (f == null || !mounted) return;
-    if (f.text.isNotEmpty) await Clipboard.setData(ClipboardData(text: f.text));
+    if (f.text.isNotEmpty) {
+      await Clipboard.setData(ClipboardData(text: f.text));
+      if (s.reply.isNotEmpty) s.set('reply', '');
+    }
     if (!mounted) return;
     say(context, f.note.isNotEmpty ? f.note : 'Copied. Paste it anywhere.');
     if (f.text.isNotEmpty) open(f.entry!);
@@ -147,6 +179,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return [
       const SizedBox(height: 8),
       Choice(places, s.place, (v) => setState(() => s.set('place', v))),
+      if (s.reply.isNotEmpty)
+        Container(
+          margin: const EdgeInsets.only(top: 14), padding: const EdgeInsets.fromLTRB(16, 12, 4, 12), decoration: BoxDecoration(color: l.sunk, borderRadius: BorderRadius.circular(18)),
+          child: Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Replying to', style: type(14, w: 600, color: l.dim)), Text(s.reply, maxLines: 3, overflow: TextOverflow.ellipsis)])),
+            IconButton(tooltip: 'Stop replying', onPressed: () => setState(() => s.set('reply', '')), icon: const Icon(Icons.close_rounded)),
+          ]),
+        ),
       if (!ready) setup(l),
       if (all.isEmpty) ...[
         const SizedBox(height: 34),
@@ -254,9 +294,13 @@ class EntrySheet extends StatefulWidget {
 class _EntrySheetState extends State<EntrySheet> {
   late final edit = TextEditingController(text: widget.entry.text);
   bool working = false, gone = false;
+  late String lastAi = widget.entry.text;
 
   @override
   void dispose() {
+    // Their own fix to Gemini's wording, kept so later rewrites sound more like them.
+    final mine = edit.text.trim(), ai = lastAi.trim();
+    if (!gone && widget.store.key.isNotEmpty && widget.entry.raw.isNotEmpty && mine.isNotEmpty && mine != ai && ai != widget.entry.raw.trim() && mine.length < 800 && ai.length < 800) widget.store.learn(ai, mine);
     if (!gone && widget.store.save && edit.text.trim().isNotEmpty && edit.text != widget.entry.text) widget.store.put(widget.entry..text = edit.text);
     edit.dispose();
     super.dispose();
@@ -269,7 +313,10 @@ class _EntrySheetState extends State<EntrySheet> {
     setState(() => working = true);
     try {
       final t = await fn();
-      if (mounted) edit.text = t;
+      if (mounted) {
+        edit.text = t;
+        lastAi = t;
+      }
     } on AiError catch (e) {
       if (mounted) say(context, e.message);
     }
@@ -292,7 +339,7 @@ class _EntrySheetState extends State<EntrySheet> {
           ]),
           if (widget.store.key.isNotEmpty) ...[
             const SizedBox(height: 20), Text(working ? 'Asking Gemini' : 'Change it with Gemini', style: type(15, w: 550, color: l.dim)), const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 8, children: [for (final st in styles.entries.where((x) => x.key != 'said')) Pill(st.value, working ? null : () => restyle(st.key)), for (final o in const {'Shorter': 'Make it about half as long without losing any fact.', 'Bullets': 'Turn it into a short bulleted list.', 'In Kannada': 'Translate it into natural, everyday Kannada in Kannada script.', 'In Hindi': 'Translate it into natural, everyday Hindi in Devanagari script.'}.entries) Pill(o.key, working ? null : () => change(o.value))]),
+            Wrap(spacing: 8, runSpacing: 8, children: [for (final st in widget.store.allStyles.entries.where((x) => x.key != 'said')) Pill(st.value, working ? null : () => restyle(st.key)), for (final o in const {'Shorter': 'Make it about half as long without losing any fact.', 'Bullets': 'Turn it into a short bulleted list.', 'In Kannada': 'Translate it into natural, everyday Kannada in Kannada script.', 'In Hindi': 'Translate it into natural, everyday Hindi in Devanagari script.'}.entries) Pill(o.key, working ? null : () => change(o.value))]),
           ],
           if (e.raw.isNotEmpty && e.raw != e.text) ...[const SizedBox(height: 22), Text('What you said', style: type(15, w: 550, color: l.dim)), const SizedBox(height: 4), Text(e.raw, style: type(16, color: l.dim))],
         ]),

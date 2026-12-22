@@ -20,7 +20,12 @@ const places = {'message': 'Message', 'email': 'Email', 'note': 'Note', 'code': 
 const _tones = {'message': 'casual', 'email': 'formal', 'note': 'casual', 'code': 'casual'};
 const tones = {'relaxed': 'Relaxed, all lowercase', 'casual': 'Natural', 'formal': 'Formal', 'upbeat': 'Upbeat'};
 /// How Gemini should write it. The first is the default for chats.
-const styles = {'fix': 'Fix my English', 'friendly': 'Friendly', 'professional': 'Professional', 'english': 'In English', 'said': 'As I said it'};
+const styles = {'fix': 'Fix my English', 'friendly': 'Friendly', 'professional': 'Professional', 'english': 'In English', 'kannada': 'In Kannada', 'hindi': 'In Hindi', 'said': 'As I said it'};
+
+class MyStyle {
+  const MyStyle(this.id, this.name, this.how);
+  final String id, name, how;
+}
 const _styles = {'message': 'fix', 'email': 'professional', 'note': 'fix', 'code': 'fix'};
 const languages = {'en-IN': 'English (India)', 'en-US': 'English (US)', 'en-GB': 'English (UK)', 'hi-IN': 'Hindi, हिन्दी', 'kn-IN': 'Kannada, ಕನ್ನಡ', 'ta-IN': 'Tamil', 'te-IN': 'Telugu', 'ml-IN': 'Malayalam', 'mr-IN': 'Marathi', 'bn-IN': 'Bengali', 'gu-IN': 'Gujarati', 'es-ES': 'Spanish', 'fr-FR': 'French', 'de-DE': 'German', 'pt-BR': 'Portuguese', 'ja-JP': 'Japanese'};
 
@@ -78,9 +83,57 @@ class Store {
   /// Remembered for each app, then for the kind of writing.
   String style(String app, String place) {
     for (final k in ['style.$app', 'style.$place']) {
-      if (styles.containsKey(_s(k, ''))) return _s(k, '');
+      if (allStyles.containsKey(_s(k, ''))) return _s(k, '');
     }
     return _styles[place] ?? 'fix';
+  }
+
+  /// Built-in styles, then the person's own, with "As I said it" last.
+  Map<String, String> get allStyles => {for (final e in styles.entries) if (e.key != 'said') e.key: e.value, for (final m in myStyles) m.id: m.name, 'said': styles['said']!};
+  List<MyStyle> get myStyles => _list('mystyles').map((m) => MyStyle('${m['id']}', '${m['name'] ?? ''}'.trim(), '${m['how'] ?? ''}'.trim())).where((x) => x.name.isNotEmpty && x.how.isNotEmpty).toList();
+  void addStyle(String name, String how) => _edit('mystyles', (l) => l.add({'id': 'my${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}', 'name': name, 'how': how}));
+  void removeStyle(String id) => _edit('mystyles', (l) => l.removeWhere((x) => x is Map && x['id'] == id));
+
+  /// What the person wrote about how they like to sound.
+  String get me => _s('me', '');
+
+  /// Their own fixes to Gemini's wording, newest first.
+  List<(String, String)> get examples => _list('examples').map((m) => ('${m['from'] ?? ''}', '${m['to'] ?? ''}')).where((e) => e.$1.isNotEmpty && e.$2.isNotEmpty).toList();
+  void learn(String from, String to) => _edit('examples', (l) {
+        l.insert(0, {'from': from, 'to': to});
+        if (l.length > 6) l.removeRange(6, l.length);
+      });
+
+  /// Names from their contacts.
+  List<String> get people => (_m['people'] is List ? _m['people'] as List : const []).whereType<String>().toList();
+
+  /// A message they are answering, kept for twenty minutes.
+  String get reply {
+    final at = _m['replyAt'];
+    return at is num && DateTime.now().millisecondsSinceEpoch - at < 20 * 60000 ? _s('reply', '') : '';
+  }
+  void setReply(String t) => change((m) {
+        m['reply'] = t;
+        m['replyAt'] = DateTime.now().millisecondsSinceEpoch;
+      });
+
+  /// Everything except the Gemini key and recordings.
+  String backup() {
+    load();
+    final m = Map<String, dynamic>.of(_m)..remove('key')..remove('reply')..remove('replyAt');
+    m['history'] = [for (final e in history) if (e.failed.isEmpty) (e..wav = '').toJson()];
+    return const JsonEncoder.withIndent(' ').convert({'app': 'cadence-android', 'version': 1, ...m});
+  }
+
+  /// Replaces what is here with a backup, keeping this phone's Gemini key.
+  void restore(String text) {
+    final x = jsonDecode(text);
+    if (x is! Map<String, dynamic> || x['app'] != 'cadence-android') throw const FormatException('Not a Cadence backup');
+    final keep = key;
+    change((m) {
+      m..clear()..addAll(x)..remove('app')..remove('version');
+      if (keep.isNotEmpty) m['key'] = keep;
+    });
   }
 
   List<Entry> get history => _list('history').map(Entry.from).toList();

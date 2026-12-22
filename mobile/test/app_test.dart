@@ -81,6 +81,68 @@ void main() {
       expect([f.text, f.note.startsWith('No connection.')], ['You send report.', true]);
       expect((await answer('restyle', {'dir': dir.path, 'app': 'x', 'heard': 'hi', 'style': 'friendly'}))['note'], 'No connection.');
     });
+    test('a reply answers the message it is replying to, then lets it go', () async {
+      s.setReply('Are you coming to the meeting at 3?');
+      final about = await answer('about', {'dir': dir.path, 'app': 'com.whatsapp'});
+      expect(about['reply'], 'Are you coming to the meeting at 3?');
+      await answer('finish', {'dir': dir.path, 'app': 'com.whatsapp', 'raw': 'yes coming', 'keep': false, 'reply': about['reply']});
+      expect(asked.single.$1, contains('<message>\nAre you coming to the meeting at 3?\n</message>'));
+      await answer('keep', {'dir': dir.path, 'app': 'com.whatsapp', 'heard': 'yes coming', 'text': 'Yes, I am coming.', 'replied': true});
+      expect(s.load().reply, '');
+    });
+    test('their own styles show up and are followed', () async {
+      s.addStyle('Client update', 'Short and polite. Start with the main point.');
+      final id = s.load().myStyles.single.id;
+      final about = await answer('about', {'dir': dir.path, 'app': 'x'});
+      expect((about['names'] as List).contains('Client update'), true);
+      expect((about['styles'] as List).last, 'said');
+      await finish(s, raw: 'report late sorry', app: 'x', style: id);
+      expect(asked.single.$1, contains('Short and polite. Start with the main point.'));
+      await answer('choose', {'dir': dir.path, 'app': 'x', 'style': id});
+      expect((await answer('about', {'dir': dir.path, 'app': 'x'}))['style'], id);
+      s.removeStyle(id);
+      expect((await answer('about', {'dir': dir.path, 'app': 'x'}))['style'], 'fix');
+    });
+    test('it writes in Kannada or Hindi, in Roman letters when asked', () async {
+      await finish(s, raw: 'I will come tomorrow', app: 'x', style: 'kannada');
+      expect(asked.last.$1, allOf(contains('Kannada'), contains('own script')));
+      s.set('roman', true);
+      await finish(s, raw: 'I will come tomorrow', app: 'x', style: 'hindi');
+      expect(asked.last.$1, allOf(contains('Hindi'), contains('Roman letters')));
+    });
+    test('it learns from their fixes and what they say about themselves', () async {
+      s.set('me', 'I sign off with Cheers.');
+      for (var i = 0; i < 8; i++) {
+        s.learn('Hello, I will be late $i.', 'Running late $i, cheers');
+      }
+      expect(s.load().examples.length, 6);
+      await finish(s, raw: 'i late', app: 'x');
+      expect(asked.single.$1, allOf(contains('I sign off with Cheers.'), contains('Theirs: Running late 7, cheers')));
+    });
+    test('names that sound like contacts are spelled their way', () async {
+      s.set('people', ['Shreyas Kulkarni', 'Aadhya Rao', 'Bob']);
+      expect(peopleFor(s, 'tell shreyaas I am late'), ['Shreyas Kulkarni']);
+      expect(peopleFor(s, 'nothing here'), isEmpty);
+      await finish(s, raw: 'tell aadya the plan', app: 'x');
+      expect(asked.single.$1, contains('Aadhya Rao'));
+      expect(asked.single.$1, isNot(contains('Shreyas')));
+    });
+  });
+  test('a backup leaves out the key and puts everything back', () {
+    final s = Store(dir.path).load()
+      ..set('key', 'secret-key')
+      ..addWord(const Word('Kubernetes', ''))
+      ..addStyle('Mine', 'Be brief.');
+    s.put(Entry(id: '1', at: DateTime.now(), raw: 'hi', text: 'Hi.', wav: '/x.wav'));
+    final file = s.backup();
+    expect(file.contains('secret-key'), false);
+    expect(file.contains('/x.wav'), false);
+    s.wipe();
+    final t = Store(dir.path).load()..set('key', 'new-key');
+    t.restore(file);
+    t.load();
+    expect([t.words.single.term, t.myStyles.single.name, t.history.single.text, t.key], ['Kubernetes', 'Mine', 'Hi.', 'new-key']);
+    expect(() => t.restore('{"hello": 1}'), throwsFormatException);
   });
   test('without a key it says why the English was not fixed', () async {
     final f = await finish(Store(dir.path).load(), raw: 'you send report', app: 'com.whatsapp');

@@ -5,6 +5,8 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Bundle
+import android.provider.ContactsContract
 import android.provider.Settings
 import android.speech.SpeechRecognizer
 import android.view.WindowManager
@@ -15,22 +17,51 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var hearing: Hearing? = null
+    private var channel: MethodChannel? = null
     private var micAnswer: MethodChannel.Result? = null
+    private var contactsAnswer: MethodChannel.Result? = null
+    private var fileAnswer: MethodChannel.Result? = null
+    private var saving = ""
+    private var pending: Map<String, Any?>? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        pending = arrived(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        arrived(intent)?.let { m -> channel?.invokeMethod("intent", m) ?: run { pending = m } }
+    }
+
+    /** Text shared from another app, or the tile, widget or shortcut asking to start talking. */
+    private fun arrived(i: Intent?): Map<String, Any?>? {
+        if (i == null) return null
+        val text = if (i.action == Intent.ACTION_SEND) i.getStringExtra(Intent.EXTRA_TEXT) else null
+        val talk = i.action == TALK
+        if (text == null && !talk) return null
+        i.action = Intent.ACTION_MAIN // so it isn't acted on twice
+        return mapOf("text" to text, "talk" to talk)
+    }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
-        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "cadence/native")
-        channel.setMethodCallHandler { call, result ->
+        val c = MethodChannel(engine.dartExecutor.binaryMessenger, "cadence/native"); channel = c
+        c.setMethodCallHandler { call, result ->
             when (call.method) {
                 "dir" -> result.success(filesDir.path)
+                "launch" -> { result.success(pending); pending = null }
                 "status" -> result.success(mapOf("mic" to hasMic(), "bubble" to bubbleOn(), "device" to Hearing.canHearOnDevice(this), "keyboard" to keyboardOn(), "live" to SpeechRecognizer.isRecognitionAvailable(this)))
                 "askMic" -> if (hasMic()) result.success(true) else { micAnswer?.success(false); micAnswer = result; requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7) }
+                "contacts" -> if (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) result.success(names()) else { contactsAnswer?.success(null); contactsAnswer = result; requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 8) }
+                "saveFile" -> { fileAnswer?.success(false); fileAnswer = result; saving = call.argument<String>("text") ?: ""; pick(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, call.argument<String>("name")), 21) }
+                "openFile" -> { fileAnswer?.success(null); fileAnswer = result; pick(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 22) }
                 "openKeyboards" -> { open(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)); result.success(null) }
                 "openBubble" -> { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); result.success(null) }
                 "openApp" -> { open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))); result.success(null) }
                 "openUrl" -> { open(Intent(Intent.ACTION_VIEW, Uri.parse(call.argument<String>("url")))); result.success(null) }
                 "share" -> { open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, call.argument<String>("text")), null)); result.success(null) }
-                "start" -> { start(channel, call.argument<String>("engine") ?: "live", call.argument<String>("lang") ?: "en-IN"); result.success(null) }
+                "start" -> { start(c, call.argument<String>("engine") ?: "live", call.argument<String>("lang") ?: "en-IN", call.argument<List<String>>("bias") ?: emptyList()); result.success(null) }
                 "stop" -> { hearing?.stop(); result.success(null) }
                 "cancel" -> { end(); result.success(null) }
                 else -> result.notImplemented()
@@ -38,22 +69,49 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun start(channel: MethodChannel, engine: String, lang: String) {
+    private fun start(c: MethodChannel, engine: String, lang: String, bias: List<String>) {
         hearing?.cancel()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hearing = Hearing(this, object : Hearing.Events {
-            override fun words(text: String, live: String) = channel.invokeMethod("words", mapOf("text" to text, "keyboard" to keyboardOn(), "live" to live))
-            override fun level(value: Float) = channel.invokeMethod("level", value.toDouble())
-            override fun done(text: String?, wav: String?, seconds: Double) { hearing = null; awake(); channel.invokeMethod("done", mapOf("text" to text, "wav" to wav, "secs" to seconds)) }
-            override fun failed(message: String) { hearing = null; awake(); channel.invokeMethod("failed", message) }
-        }).also { it.start(engine, lang) }
+            override fun words(text: String, live: String) = c.invokeMethod("words", mapOf("text" to text, "live" to live))
+            override fun level(value: Float) = c.invokeMethod("level", value.toDouble())
+            override fun done(text: String?, wav: String?, seconds: Double) { hearing = null; awake(); c.invokeMethod("done", mapOf("text" to text, "wav" to wav, "secs" to seconds)) }
+            override fun failed(message: String) { hearing = null; awake(); c.invokeMethod("failed", message) }
+        }).also { it.start(engine, lang, bias) }
+    }
+
+    /** Only names: no numbers, emails or anything else. */
+    private fun names(): List<String> {
+        val out = linkedSetOf<String>()
+        try {
+            contentResolver.query(ContactsContract.Contacts.CONTENT_URI, arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY), null, null, null)?.use { c ->
+                while (c.moveToNext() && out.size < 3000) {
+                    val n = c.getString(0)?.trim() ?: continue
+                    if (n.length in 2..40 && n.any { it.isLetter() } && n.none { it.isDigit() || it == '@' }) out.add(n)
+                }
+            }
+        } catch (_: Exception) {}
+        return out.toList()
+    }
+
+    @Suppress("DEPRECATION") // the activity result API needs AndroidX, which this app doesn't use
+    private fun pick(i: Intent, code: Int) = try { startActivityForResult(i, code) } catch (_: Exception) { fileAnswer?.success(if (code == 21) false else null); fileAnswer = null }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(code: Int, res: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(code, res, data)
+        if (code != 21 && code != 22) return
+        val uri = if (res == RESULT_OK) data?.data else null
+        val answer = fileAnswer; fileAnswer = null
+        if (code == 21) answer?.success(uri != null && try { contentResolver.openOutputStream(uri, "wt")?.use { it.write(saving.toByteArray()) } != null } catch (_: Exception) { false })
+        else answer?.success(if (uri == null) null else try { contentResolver.openInputStream(uri)?.use { s -> s.readBytes().takeIf { it.size < 30_000_000 }?.toString(Charsets.UTF_8) } } catch (_: Exception) { null })
+        saving = ""
     }
 
     private fun awake() = window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     private fun end() { hearing?.cancel(); hearing = null; awake() }
     private fun hasMic() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     private fun open(i: Intent) { try { startActivity(i) } catch (_: Exception) {} }
-
     private fun keyboardOn() = getSystemService(InputMethodManager::class.java).enabledInputMethodList.any { it.packageName == packageName }
 
     private fun bubbleOn(): Boolean {
@@ -65,7 +123,11 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code == 7) { micAnswer?.success(hasMic()); micAnswer = null }
+        if (code == 8) { contactsAnswer?.success(if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) names() else null); contactsAnswer = null }
     }
 
+    override fun onPause() { TalkWidget.update(this); super.onPause() }
     override fun onDestroy() { end(); super.onDestroy() }
+
+    companion object { const val TALK = "dev.m4roon3d.cadence.TALK" }
 }

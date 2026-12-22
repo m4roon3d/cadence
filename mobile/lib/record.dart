@@ -32,14 +32,14 @@ class _RecordScreenState extends State<RecordScreen> {
       ..onFailed = (m) { if (!left) leave(Finished('', note: m)); }
       ..onDone = done;
     tick = Timer.periodic(const Duration(milliseconds: 500), (_) { if (mounted) setState(() {}); });
-    phone.start(widget.store.engine, widget.store.lang);
+    phone.start(widget.store.engine, widget.store.lang, [...widget.store.words.map((w) => w.term), ...widget.store.people].take(100).toList());
     HapticFeedback.mediumImpact();
   }
 
   Future<void> done(String? t, String? wav, double secs) async {
     if (left) return;
     setState(() => writing = true);
-    leave(await finish(widget.store, raw: t, wav: wav, secs: secs, place: widget.store.place));
+    leave(await finish(widget.store, raw: t, wav: wav, secs: secs, place: widget.store.place, reply: widget.store.reply));
   }
 
   void leave(Finished? f) {
@@ -78,7 +78,7 @@ class _RecordScreenState extends State<RecordScreen> {
                         const SizedBox(height: 26),
                         Text(writing ? 'Writing it up' : 'Listening', style: title(34, color: ink)),
                         const SizedBox(height: 8),
-                        Text(writing ? 'Just a moment.' : widget.store.engine == 'gemini' ? 'Your words appear when you stop.' : 'Your words appear as you speak.', textAlign: TextAlign.center, style: type(18, color: ink)),
+                        Text(writing ? 'Just a moment.' : widget.store.engine == 'gemini' ? 'Gemini writes it up when you stop.' : 'Your words appear as you speak.', textAlign: TextAlign.center, style: type(18, color: ink)),
                       ])
                     : SingleChildScrollView(reverse: true, controller: scroll, padding: const EdgeInsets.symmetric(vertical: 18), child: Text.rich(TextSpan(style: type(31, w: 560, color: ink, height: 1.22), children: [TextSpan(text: '$text '), TextSpan(text: live, style: TextStyle(color: ink.withValues(alpha: 0.6)))]))),
               ),
