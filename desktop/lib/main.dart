@@ -30,7 +30,7 @@ Future<void> main(List<String> args) async {
   final store = Store(dir).load();
   launchAtStartup.setup(appName: 'Cadence', appPath: Platform.resolvedExecutable, args: ['--hidden']);
   final hidden = args.contains('--hidden');
-  await windowManager.waitUntilReadyToShow(const WindowOptions(size: _settingsSize, minimumSize: Size(440, 520), center: true, title: 'Cadence'), () async {
+  await windowManager.waitUntilReadyToShow(const WindowOptions(size: _settingsSize, minimumSize: Size(440, 520), center: true, title: 'Cadence', titleBarStyle: TitleBarStyle.normal), () async {
     if (!hidden) {
       await windowManager.show();
       await windowManager.focus();
@@ -398,6 +398,16 @@ String shortcutText(HotKey k) {
         HotKeyModifier.meta => 'Win',
         _ => m.name,
       });
-  final key = k.key is PhysicalKeyboardKey ? ((k.key as PhysicalKeyboardKey).debugName ?? 'Key') : '${k.key}';
-  return [...mods, key.replaceFirst('Key ', '')].join('+');
+  return [...mods, keyName(k.key)].join('+');
+}
+
+/// Key names that survive release builds, where Flutter drops its debug names.
+String keyName(Object key) {
+  if (key is! PhysicalKeyboardKey) return '$key';
+  final u = key.usbHidUsage;
+  if (u >= 0x00070004 && u <= 0x0007001d) return String.fromCharCode(65 + u - 0x00070004);
+  if (u >= 0x0007001e && u <= 0x00070026) return '${u - 0x0007001e + 1}';
+  if (u == 0x00070027) return '0';
+  if (u >= 0x0007003a && u <= 0x00070045) return 'F${u - 0x0007003a + 1}';
+  return const {0x0007002c: 'Space', 0x00070028: 'Enter', 0x0007002b: 'Tab', 0x00070029: 'Esc', 0x00070035: '`', 0x0007002d: '-', 0x0007002e: '=', 0x00070031: '\\', 0x00070033: ';', 0x00070036: ',', 0x00070037: '.', 0x00070038: '/'}[u] ?? 'Key';
 }
