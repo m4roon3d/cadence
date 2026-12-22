@@ -220,6 +220,7 @@ void main() {
       expect(f.text, isNotEmpty);
       final about = await answer('about', {'dir': dir.path, 'app': 'x'});
       expect([about['key'], about['engine']], [false, 'device']);
+      generate = real; // the real one is where offline mode stops Gemini
       expect((await answer('summarise', {'dir': dir.path, 'text': 'long'}))['note'], contains('Offline mode'));
       s.set('offline', false);
       expect(s.load().engine, 'live');
