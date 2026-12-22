@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'brain.dart';
 import 'cleanup.dart';
+import 'journal.dart';
 import 'look.dart';
 import 'meetings.dart';
 import 'phone.dart';
@@ -106,17 +107,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   bool talking = false;
-  Future<void> talk() async {
+  Future<void> talk({bool journal = false}) async {
     if (talking) return;
     talking = true;
     try {
-      await _talk();
+      await _talk(journal: journal);
     } finally {
       talking = false;
     }
   }
 
-  Future<void> _talk() async {
+  Future<void> _talk({bool journal = false}) async {
     if (!(status['mic'] ?? false) && !await Phone.it.askMic()) {
       if (mounted) say(context, 'Cadence needs the microphone. Turn it on under Permissions.');
       await Phone.it.openApp();
@@ -127,6 +128,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final f = await Navigator.of(context).push<Finished>(PageRouteBuilder(transitionDuration: const Duration(milliseconds: 220), pageBuilder: (_, _, _) => RecordScreen(s), transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child)));
     await refresh();
     if (f == null || !mounted) return;
+    if (journal) {
+      final e = f.entry;
+      if (e != null) s.put(e..tags = {...e.tags, 'journal'}.toList());
+      if (mounted) { say(context, e == null ? 'Turn on “Keep history” in Settings to keep a journal.' : 'Saved to your journal.'); setState(() {}); }
+      return;
+    }
     // "Remind me to call Priya at 6" becomes a reminder instead of text to paste.
     final todo = f.text.isEmpty ? null : spot(f.text);
     if (todo != null && mounted) {
@@ -152,6 +159,48 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (!mounted) return;
     say(context, f.note.isNotEmpty ? f.note : 'Copied. Paste it anywhere.');
     if (f.text.isNotEmpty) open(f.entry!);
+  }
+
+  /// Words this week, time saved and the streak, side by side.
+  Widget statsRow(Look l) {
+    final x = stats(s.history);
+    Widget one(String big, String small) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(big, style: title(26)), Text(small, style: type(14, color: l.dim))]));
+    return Semantics(
+      container: true,
+      label: '${x.words} words this week, ${x.saved} minutes saved, ${x.streak} day streak',
+      child: ExcludeSemantics(child: Row(children: [
+        one('${x.words}', 'words this week'),
+        one(x.saved < 60 ? '${x.saved} min' : '${(x.saved / 60).toStringAsFixed(1)} h', 'saved over typing'),
+        one('${x.streak}', x.streak == 1 ? 'day in a row' : 'days in a row'),
+      ])),
+    );
+  }
+
+  Widget journalCard(Look l) {
+    final done = journaledToday(s), week = journalEntries(s).length;
+    return Container(
+      margin: const EdgeInsets.only(top: 18), padding: const EdgeInsets.fromLTRB(18, 16, 18, 16), decoration: BoxDecoration(color: l.sunk, borderRadius: BorderRadius.circular(20)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Journal', style: type(15, w: 600, color: l.dim)),
+        const SizedBox(height: 4),
+        Text(done ? 'You’ve written today’s entry.' : promptFor(DateTime.now()), style: type(19, w: 600)),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          Pill(done ? 'Add more' : 'Talk about it', () => talk(journal: true), icon: Icons.mic_none_rounded, solid: !done),
+          if (week > 0) Pill('Read my journal', () => setState(() => tag = 'journal')),
+          if (week >= 2 && s.key.isNotEmpty) Pill('Look back at my week', () async {
+            final text = weekInReview(s);
+            await showModalBottomSheet<void>(context: context, isScrollControlled: true, backgroundColor: l.raise, showDragHandle: true, builder: (_) => Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 0, 22, 30),
+                  child: FutureBuilder<String>(future: text, builder: (_, r) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('Your week', style: title(24)), const SizedBox(height: 12),
+                        if (r.hasData) Text(r.data!, style: type(17)) else if (r.hasError) Text(r.error is AiError ? (r.error as AiError).message : 'Something went wrong. Try again.') else const LinearProgressIndicator(),
+                      ])),
+                ));
+          }),
+        ]),
+      ]),
+    );
   }
 
   void settings() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsScreen(s, status, () { widget.changed(); setState(() {}); }))).then((_) => refresh());
@@ -217,7 +266,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final all = s.history, tags = {for (final e in all) ...e.tags}.toList()..sort();
     final list = all.where((e) => (tag.isEmpty || e.tags.contains(tag)) && (find.isEmpty || '${e.text} ${e.raw} ${e.tags.map((t) => '#$t').join(' ')}'.toLowerCase().contains(find.toLowerCase()))).toList();
     final ready = (status['mic'] ?? true) && ((status['keyboard'] ?? true) || (status['bubble'] ?? true));
-    final week = all.where((e) => DateTime.now().difference(e.at).inDays < 7).fold(0, (n, e) => n + e.words);
     String? day;
     return [
       const SizedBox(height: 8),
@@ -245,7 +293,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       ],
       if (all.isNotEmpty) ...[
         const SizedBox(height: 22),
-        Text.rich(TextSpan(children: [TextSpan(text: '$week words', style: type(17, w: 650)), const TextSpan(text: ' in the last seven days')])),
+        statsRow(l),
+        journalCard(l),
         if (all.length > 6) Padding(padding: const EdgeInsets.only(top: 14), child: TextField(onChanged: (v) => setState(() => find = v), decoration: const InputDecoration(hintText: 'Search what you’ve said', prefixIcon: Icon(Icons.search_rounded)))),
         if (tags.isNotEmpty)
           Padding(
@@ -353,6 +402,12 @@ class _EntrySheetState extends State<EntrySheet> {
     // Their own fix to Gemini's wording, kept so later rewrites sound more like them.
     final mine = edit.text.trim(), ai = lastAi.trim();
     if (!gone && widget.store.key.isNotEmpty && widget.entry.raw.isNotEmpty && mine.isNotEmpty && mine != ai && ai != widget.entry.raw.trim() && mine.length < 800 && ai.length < 800) widget.store.learn(ai, mine);
+    // Names and terms they corrected go in the dictionary, so they come out right next time.
+    if (!gone && mine.isNotEmpty && mine != ai && mine.length < 2000) {
+      for (final w in wordsLearned(ai, mine)) {
+        if (!widget.store.words.any((x) => x.term == w.term)) widget.store.addWord(w);
+      }
+    }
     final moreTags = {...tags, ...hashtags(edit.text)}.toList();
     final tagsChanged = moreTags.length != widget.entry.tags.length || moreTags.any((t) => !widget.entry.tags.contains(t));
     if (!gone && widget.store.save && edit.text.trim().isNotEmpty && (edit.text != widget.entry.text || tagsChanged)) widget.store.put(widget.entry..text = edit.text..tags = moreTags);

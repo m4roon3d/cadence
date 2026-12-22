@@ -46,6 +46,8 @@ class Phone {
   }
   Future<void> remind(String id, DateTime at) => _c.invokeMethod('remind', {'id': id, 'at': at.millisecondsSinceEpoch});
   Future<void> unremind(String id) => _c.invokeMethod('unremind', {'id': id});
+  /// Sets the morning brief from what is saved as 'brief', or turns it off.
+  Future<void> brief() => _c.invokeMethod('brief');
   Future<void> exactAlarms() => _c.invokeMethod('exactAlarms');
   Future<bool> calendar(String title, DateTime? at, bool timed, String details) async => await _c.invokeMethod<bool>('calendar', {'title': title, 'at': at?.millisecondsSinceEpoch, 'timed': timed, 'details': details}) ?? false;
 

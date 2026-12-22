@@ -164,6 +164,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
           }, icon: Icons.contacts_outlined),
           if (s.people.isNotEmpty) Pill('Remove them', () { s.set('people', []); setState(() {}); }),
         ]),
+        head('Morning brief'),
+        MergeSemantics(child: SwitchListTile(
+          contentPadding: EdgeInsets.zero, value: s.brief.isNotEmpty,
+          title: const Text('A note each morning'),
+          subtitle: Text(s.brief.isEmpty ? 'Today’s to-dos and open action items from your meetings' : 'Every day at ${_twelve(s.brief)}', style: type(15, color: l.dim)),
+          onChanged: (on) async {
+            if (on) {
+              final t = await showTimePicker(context: context, initialTime: const TimeOfDay(hour: 8, minute: 0), helpText: 'When should it come?');
+              if (t == null) return;
+              await Phone.it.askNotify();
+              s.set('brief', '${t.hour}:${t.minute}');
+            } else {
+              s.set('brief', '');
+            }
+            await Phone.it.brief();
+            setState(() {});
+          },
+        )),
         head('Backup'),
         Text('Everything except your Gemini key and recordings, in one file you can keep in Drive or anywhere.', style: type(15, color: l.dim)), const SizedBox(height: 10),
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -210,4 +228,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ]),
     );
   }
+}
+
+String _twelve(String hm) {
+  final p = hm.split(':').map(int.tryParse).toList();
+  if (p.length != 2 || p[0] == null || p[1] == null) return hm;
+  final h = p[0]! % 12 == 0 ? 12 : p[0]! % 12;
+  return '$h:${'${p[1]}'.padLeft(2, '0')} ${p[0]! < 12 ? 'am' : 'pm'}';
 }
