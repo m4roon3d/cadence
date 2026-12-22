@@ -56,7 +56,7 @@ tapui() { adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb shell cat /sd
 adb shell pm grant $P android.permission.POST_NOTIFICATIONS
 adb shell am start -n $P/.MainActivity -a dev.m4roon3d.cadence.MEET --ez start true; shot 19-recording 8
 adb shell dumpsys activity services $P | grep -c MeetingService | sed 's/^/MEETSERVICE /'
-adb shell cmd statusbar expand-notifications; sleep 2; tapui "Stop"; sleep 1; adb shell cmd statusbar collapse; shot 20-meetings 8
+adb shell input tap $((X*82/100)) $((Y*25/100)); shot 20-meetings 10
 echo "MEETING $(adb shell run-as $P cat files/cadence.json | grep -o '"meetings":\[{[^]]*' | grep -o '"title":"[^"]*"\|"status":"[a-z]*"' | tr '\n' ' ')"
 adb shell am start -n $P/.MainActivity -a dev.m4roon3d.cadence.TODOS; sleep 4; adb shell input tap $((X/2)) $((Y*21/100)); sleep 1; adb shell input text "Stretch%sin%s1%sminute"; adb shell input keyevent 66; shot 22-todos 3
 sleep 70; adb shell cmd statusbar expand-notifications; shot 23-reminder 3; adb shell cmd statusbar collapse
