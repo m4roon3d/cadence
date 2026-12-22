@@ -1,0 +1,40 @@
+name: cadence_desktop
+description: Cadence for Windows. Press a shortcut, talk, and clean writing lands where you were typing.
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.0-0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  # The phone app's shared logic: cleanup, styles, Gemini, history.
+  cadence:
+    path: ../mobile
+  # Versions are left open here and fixed by pubspec.lock once the first build resolves them.
+  hotkey_manager: any
+  tray_manager: any
+  window_manager: any
+  record: any
+  launch_at_startup: any
+  win32: any
+  ffi: any
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/tray.ico
+  fonts:
+    - family: Anek
+      fonts: [{ asset: fonts/AnekLatin.ttf }]
+    - family: AnekDevanagari
+      fonts: [{ asset: fonts/AnekDevanagari.ttf }]
+    - family: AnekKannada
+      fonts: [{ asset: fonts/AnekKannada.ttf }]

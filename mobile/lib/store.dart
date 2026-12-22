@@ -167,6 +167,9 @@ class Store {
   }
 
   void set(String k, Object? v) => change((m) => m[k] = v);
+
+  /// A saved value as it is, for settings other apps of Cadence keep here.
+  Object? raw(String k) => _m[k];
   String _s(String k, String d) => _m[k] is String ? _m[k] as String : d;
   bool _b(String k, bool d) => _m[k] is bool ? _m[k] as bool : d;
   List<Map<String, dynamic>> _list(String k) => (_m[k] is List ? _m[k] as List : const []).whereType<Map<String, dynamic>>().toList();
