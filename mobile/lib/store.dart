@@ -6,14 +6,66 @@ import 'dart:io';
 import 'cleanup.dart';
 
 class Entry {
-  Entry({required this.id, required this.at, this.place = 'message', this.app = '', this.raw = '', this.text = '', this.secs = 0, this.wav = '', this.failed = ''});
-  factory Entry.from(Map<String, dynamic> m) => Entry(id: '${m['id']}', at: DateTime.fromMillisecondsSinceEpoch((m['at'] as num?)?.toInt() ?? 0), place: '${m['place'] ?? 'message'}', app: '${m['app'] ?? ''}', raw: '${m['raw'] ?? ''}', text: '${m['text'] ?? ''}', secs: (m['secs'] as num?)?.toDouble() ?? 0, wav: '${m['wav'] ?? ''}', failed: '${m['failed'] ?? ''}');
+  Entry({required this.id, required this.at, this.place = 'message', this.app = '', this.raw = '', this.text = '', this.secs = 0, this.wav = '', this.failed = '', List<String>? tags}) : tags = tags ?? hashtags(text);
+  factory Entry.from(Map<String, dynamic> m) => Entry(id: '${m['id']}', at: DateTime.fromMillisecondsSinceEpoch((m['at'] as num?)?.toInt() ?? 0), place: '${m['place'] ?? 'message'}', app: '${m['app'] ?? ''}', raw: '${m['raw'] ?? ''}', text: '${m['text'] ?? ''}', secs: (m['secs'] as num?)?.toDouble() ?? 0, wav: '${m['wav'] ?? ''}', failed: '${m['failed'] ?? ''}', tags: m['tags'] is List ? (m['tags'] as List).map((x) => '$x').toList() : null);
   final String id, place, app, raw;
   final DateTime at;
   final double secs;
   String text, wav, failed;
+  List<String> tags;
   int get words => text.trim().isEmpty ? 0 : text.trim().split(RegExp(r'\s+')).length;
-  Map<String, dynamic> toJson() => {'id': id, 'at': at.millisecondsSinceEpoch, 'place': place, 'app': app, 'raw': raw, 'text': text, 'secs': secs, 'wav': wav, 'failed': failed};
+  Map<String, dynamic> toJson() => {'id': id, 'at': at.millisecondsSinceEpoch, 'place': place, 'app': app, 'raw': raw, 'text': text, 'secs': secs, 'wav': wav, 'failed': failed, 'tags': tags};
+}
+
+/// Tags written into the text, like #work, without the hash.
+List<String> hashtags(String text) => {for (final m in RegExp(r'(?:^|\s)#([\p{L}\p{N}_-]{2,30})', unicode: true).allMatches(text)) m[1]!.toLowerCase()}.toList();
+
+class Todo {
+  Todo({required this.id, required this.title, this.due, this.timed = false, this.done = false, this.from = '', this.kind = 'task', this.who = ''});
+  factory Todo.from(Map<String, dynamic> m) => Todo(id: '${m['id']}', title: '${m['title'] ?? ''}', due: m['due'] is num ? DateTime.fromMillisecondsSinceEpoch((m['due'] as num).toInt()) : null, timed: m['timed'] == true, done: m['done'] == true, from: '${m['from'] ?? ''}', kind: '${m['kind'] ?? 'task'}', who: '${m['who'] ?? ''}');
+  final String id, from, kind, who;
+  String title;
+  DateTime? due;
+  bool timed, done;
+  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'due': due?.millisecondsSinceEpoch, 'timed': timed, 'done': done, 'from': from, 'kind': kind, 'who': who};
+}
+
+class Line {
+  const Line(this.who, this.at, this.text);
+  final String who, at, text;
+}
+
+class Meeting {
+  Meeting({required this.id, required this.at, this.title = '', this.secs = 0, this.audio = '', this.status = 'recording', this.note = '', this.lines = const [], this.points = const [], this.decisions = const [], this.actions = const []});
+  factory Meeting.from(Map<String, dynamic> m) {
+    List<String> strs(Object? x) => x is List ? x.map((e) => '$e').toList() : [];
+    List<Map> maps(Object? x) => x is List ? x.whereType<Map>().toList() : [];
+    return Meeting(
+      id: '${m['id']}', at: DateTime.fromMillisecondsSinceEpoch((m['at'] as num?)?.toInt() ?? 0), title: '${m['title'] ?? ''}', secs: (m['secs'] as num?)?.toDouble() ?? 0, audio: '${m['audio'] ?? ''}', status: '${m['status'] ?? 'recorded'}', note: '${m['note'] ?? ''}',
+      lines: [for (final l in maps(m['lines'])) Line('${l['who'] ?? ''}', '${l['at'] ?? ''}', '${l['text'] ?? ''}')],
+      points: strs(m['points']), decisions: strs(m['decisions']), actions: [for (final a in maps(m['actions'])) (text: '${a['text'] ?? ''}', who: '${a['who'] ?? ''}')],
+    );
+  }
+  final String id;
+  final DateTime at;
+  String title, audio, status, note;
+  double secs;
+  List<Line> lines;
+  List<String> points, decisions;
+  List<({String text, String who})> actions;
+  String get name => title.isNotEmpty ? title : 'Meeting';
+  Map<String, dynamic> toJson() => {
+        'id': id, 'at': at.millisecondsSinceEpoch, 'title': title, 'secs': secs, 'audio': audio, 'status': status, 'note': note,
+        'lines': [for (final l in lines) {'who': l.who, 'at': l.at, 'text': l.text}], 'points': points, 'decisions': decisions, 'actions': [for (final a in actions) {'text': a.text, 'who': a.who}],
+      };
+  /// Plain text for copying or sharing.
+  String get writeUp => [
+        name,
+        if (points.isNotEmpty) 'Summary\n${points.map((p) => '• $p').join('\n')}',
+        if (decisions.isNotEmpty) 'Decisions\n${decisions.map((p) => '• $p').join('\n')}',
+        if (actions.isNotEmpty) 'Action items\n${actions.map((a) => '• ${a.text}${a.who.isEmpty ? '' : ' (${a.who})'}').join('\n')}',
+        if (lines.isNotEmpty) 'Transcript\n${lines.map((l) => '${l.who.isEmpty ? '' : '${l.who}: '}${l.text}').join('\n')}',
+      ].join('\n\n');
 }
 
 const places = {'message': 'Message', 'email': 'Email', 'note': 'Note', 'code': 'Code'};
@@ -122,6 +174,7 @@ class Store {
     load();
     final m = Map<String, dynamic>.of(_m)..remove('key')..remove('reply')..remove('replyAt');
     m['history'] = [for (final e in history) if (e.failed.isEmpty) (e..wav = '').toJson()];
+    m['meetings'] = [for (final x in meetings) if (x.status == 'done') (x..audio = '').toJson()];
     return const JsonEncoder.withIndent(' ').convert({'app': 'cadence-android', 'version': 1, ...m});
   }
 
@@ -139,6 +192,25 @@ class Store {
   List<Entry> get history => _list('history').map(Entry.from).toList();
   List<Word> get words => _list('words').map((m) => Word('${m['term'] ?? ''}', '${m['heard'] ?? ''}')).toList();
   List<Snippet> get snippets => _list('snippets').map((m) => Snippet('${m['cue'] ?? ''}', '${m['text'] ?? ''}')).toList();
+
+  List<Todo> get todos => _list('todos').map(Todo.from).toList();
+  void putTodo(Todo t) => _edit('todos', (l) {
+        final i = l.indexWhere((x) => x is Map && x['id'] == t.id);
+        i < 0 ? l.insert(0, t.toJson()) : l[i] = t.toJson();
+      });
+  void removeTodo(String id) => _edit('todos', (l) => l.removeWhere((x) => x is Map && x['id'] == id));
+
+  List<Meeting> get meetings => _list('meetings').map(Meeting.from).toList();
+  Meeting? meeting(String id) => meetings.where((m) => m.id == id).firstOrNull;
+  void putMeeting(Meeting m) => _edit('meetings', (l) {
+        final i = l.indexWhere((x) => x is Map && x['id'] == m.id);
+        i < 0 ? l.insert(0, m.toJson()) : l[i] = m.toJson();
+      });
+  void removeMeeting(Meeting m) {
+    drop(m.audio);
+    drop('${m.audio}.done');
+    _edit('meetings', (l) => l.removeWhere((x) => x is Map && x['id'] == m.id));
+  }
 
   void _edit(String k, void Function(List<dynamic> l) fn) => change((m) {
         final l = m[k] is List ? List<dynamic>.of(m[k] as List) : <dynamic>[];
@@ -170,7 +242,7 @@ class Store {
   }
 
   void wipe() {
-    for (final p in ['$dir/clips', '$dir/cadence.json']) {
+    for (final p in ['$dir/clips', '$dir/meetings', '$dir/cadence.json']) {
       try {
         FileSystemEntity.isDirectorySync(p) ? Directory(p).deleteSync(recursive: true) : File(p).deleteSync();
       } on FileSystemException {

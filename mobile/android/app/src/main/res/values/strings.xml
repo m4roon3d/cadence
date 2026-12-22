@@ -7,4 +7,7 @@
     <string name="widget_tap">Tap to talk</string>
     <string name="widget_about">One tap to start talking, and how many words you said this week</string>
     <string name="tile">Talk</string>
+    <string name="read">Read aloud</string>
+    <string name="summarise">Summarise</string>
+    <string name="meet">Record a meeting</string>
 </resources>

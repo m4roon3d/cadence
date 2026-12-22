@@ -45,4 +45,22 @@ adb shell am broadcast -a $P.SAY --es raw "'yes free'"; sleep 5; hold Insert 120
 echo "TILE $(adb shell dumpsys package $P | grep -c TalkTile) WIDGET $(adb shell dumpsys package $P | grep -c TalkWidget)"
 adb shell cmd statusbar add-tile $P/.TalkTile; sleep 2; adb shell cmd statusbar click-tile $P/.TalkTile; shot 18-tile 6
 adb shell input keyevent BACK
+# ---- Meetings, to-dos, read aloud ----
+cat > /tmp/find.py <<'PY'
+import re,sys
+for n in re.findall(r'<node[^>]*>', open('/tmp/u.xml').read()):
+    if 'text="%s"' % sys.argv[1] in n or 'content-desc="%s"' % sys.argv[1] in n:
+        a=list(map(int,re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]',n).groups())); print((a[0]+a[2])//2,(a[1]+a[3])//2); break
+PY
+tapui() { adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb shell cat /sdcard/u.xml > /tmp/u.xml; local p; p=$(python3 /tmp/find.py "$1"); echo "TAPUI $1 at $p"; [ -n "$p" ] && adb shell input tap $p; }
+adb shell pm grant $P android.permission.POST_NOTIFICATIONS
+adb shell am start -n $P/.MainActivity -a dev.m4roon3d.cadence.MEET --ez start true; shot 19-recording 8
+adb shell dumpsys activity services $P | grep -c MeetingService | sed 's/^/MEETSERVICE /'
+adb shell input tap $((X*82/100)) $((Y*25/100)); shot 20-meetings 10
+echo "MEETING $(adb shell run-as $P cat files/cadence.json | grep -o '"meetings":\[{[^]]*' | grep -o '"title":"[^"]*"\|"status":"[a-z]*"' | tr '\n' ' ')"
+adb shell am start -n $P/.MainActivity -a dev.m4roon3d.cadence.TODOS; sleep 4; adb shell input tap $((X/2)) $((Y*21/100)); sleep 1; adb shell input text "Stretch%sin%s1%sminute"; adb shell input keyevent 66; shot 22-todos 3
+adb shell dumpsys alarm | grep -B1 -A2 "dev.m4roon3d.cadence" | grep -v "^--" | head -8 | sed "s/^/ALARM /"; sleep 75; adb logcat -d -s CadenceRemind | tail -5 | sed "s/^/REMLOG /"; adb shell cmd statusbar expand-notifications; shot 23-reminder 3; echo "REMINDER $(adb shell dumpsys notification --noredact | grep -c 'android.title=String (Stretch)')"; adb shell cmd statusbar collapse
+adb shell am start -n $P/.ReadActivity -a android.intent.action.PROCESS_TEXT -t text/plain --es android.intent.extra.PROCESS_TEXT "'Hi team, the launch moves to Friday because the payments review is not done. Please send your notes by Thursday evening.'"; shot 24-read 5
+press Summarise; shot 25-summary 6
+echo "READ $(adb shell cmd package query-activities -a android.intent.action.PROCESS_TEXT -t text/plain | grep -c 'dev.m4roon3d.cadence')"
 adb logcat -d | grep -E "FATAL|AndroidRuntime: |E/.*cadence|E flutter" | grep -v "VM exiting\|Calling main\|START\|Using default\|lock prof\|Shutting" | tail -30

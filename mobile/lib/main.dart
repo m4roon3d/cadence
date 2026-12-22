@@ -4,9 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'brain.dart';
 import 'cleanup.dart';
 import 'look.dart';
+import 'meetings.dart';
 import 'phone.dart';
 import 'record.dart';
 import 'settings.dart';
+import 'todo_pane.dart';
+import 'todos.dart';
 import 'store.dart';
 
 Future<void> main() async {
@@ -50,8 +53,8 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> with WidgetsBindingObserver {
   int tab = 0;
   Map<String, bool> status = {};
-  bool snips = false, busy = false;
-  String find = '';
+  bool snips = false, busy = false, meetNow = false;
+  String find = '', tag = '';
   final term = TextEditingController(), heard = TextEditingController(), cue = TextEditingController(), body = TextEditingController(), trial = TextEditingController();
   Store get s => widget.store;
 
@@ -74,6 +77,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           say(context, 'Got it. Talk now, or use the Cadence keyboard in the chat, and your reply will answer it.');
         }
         if (m['talk'] == true) talk();
+        final to = {'meetings': 1, 'todos': 2}[m['tab']];
+        if (to != null) setState(() { tab = to; meetNow = m['start'] == true; });
       });
   @override
   void dispose() { WidgetsBinding.instance.removeObserver(this); for (final c in [term, heard, cue, body, trial]) { c.dispose(); } super.dispose(); }
@@ -84,6 +89,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     s.load();
     status = await Phone.it.status();
     if (mounted) setState(() {});
+    await settleMeetings(s, changed: () { if (mounted) setState(() => s.load()); });
   }
 
   bool talking = false;
@@ -108,6 +114,24 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final f = await Navigator.of(context).push<Finished>(PageRouteBuilder(transitionDuration: const Duration(milliseconds: 220), pageBuilder: (_, _, _) => RecordScreen(s), transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child)));
     await refresh();
     if (f == null || !mounted) return;
+    // "Remind me to call Priya at 6" becomes a reminder instead of text to paste.
+    final todo = f.text.isEmpty ? null : spot(f.text);
+    if (todo != null && mounted) {
+      await addTodo(s, todo);
+      if (!mounted) return;
+      final when = todo.due == null ? '' : ', ${whenText(todo.due!, todo.timed).toLowerCase()}';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text('${todo.kind == 'event' ? 'Added to your to-dos' : todo.due == null ? 'Added to your to-dos' : 'Reminder set'}: ${todo.title}$when'),
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          action: todo.kind == 'event'
+              ? SnackBarAction(label: 'Calendar', onPressed: () => Phone.it.calendar(todo.title, todo.due, todo.timed, todo.from))
+              : SnackBarAction(label: 'Undo', onPressed: () async { await dropTodo(s, todo); if (mounted) setState(() {}); }),
+        ));
+      setState(() {});
+      return;
+    }
     if (f.text.isNotEmpty) {
       await Clipboard.setData(ClipboardData(text: f.text));
       if (s.reply.isNotEmpty) s.set('reply', '');
@@ -147,7 +171,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               Expanded(child: Text('Cadence', style: type(22, w: 700, wide: 116, height: 1.2))),
               IconButton(tooltip: 'Settings', onPressed: settings, icon: const Icon(Icons.settings_outlined)),
             ]),
-            Padding(padding: const EdgeInsets.only(right: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: tab == 0 ? dictate(l) : wordsTab(l))),
+            Padding(padding: const EdgeInsets.only(right: 8), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: switch (tab) {
+              1 => [MeetingsPane(s, key: ValueKey(meetNow), start: meetNow, settings: settings)],
+              2 => [TodosPane(s, status)],
+              3 => wordsTab(l),
+              _ => dictate(l),
+            })),
           ],
         )),
         floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
@@ -157,7 +186,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
         bottomNavigationBar: Container(
           decoration: BoxDecoration(color: l.raise, border: Border(top: BorderSide(color: l.line))),
-          child: SafeArea(child: SizedBox(height: 64, child: Row(children: [navItem(0, 'Dictate', Icons.graphic_eq_rounded, l), const SizedBox(width: 96), navItem(1, 'Words', Icons.menu_book_rounded, l)]))),
+          child: SafeArea(child: SizedBox(height: 64, child: Row(children: [navItem(0, 'Dictate', Icons.graphic_eq_rounded, l), navItem(1, 'Meetings', Icons.groups_outlined, l), const SizedBox(width: 88), navItem(2, 'To-dos', Icons.task_alt_rounded, l), navItem(3, 'Words', Icons.menu_book_rounded, l)]))),
         ),
       ),
     );
@@ -166,13 +195,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Widget navItem(int i, String name, IconData icon, Look l) => Expanded(
         child: Semantics(
           selected: tab == i, button: true,
-          child: InkResponse(onTap: () => setState(() => tab = i), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(icon, color: tab == i ? l.text : l.dim), Text(name, style: type(14, w: tab == i ? 650 : 520, color: tab == i ? l.text : l.dim, height: 1.3))])),
+          child: InkResponse(onTap: () => setState(() { tab = i; meetNow = false; }), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(icon, color: tab == i ? l.text : l.dim), Text(name, maxLines: 1, style: type(13, w: tab == i ? 650 : 520, color: tab == i ? l.text : l.dim, height: 1.3))])),
         ),
       );
 
   // ---- Dictate ----
   List<Widget> dictate(Look l) {
-    final all = s.history, list = find.isEmpty ? all : all.where((e) => '${e.text} ${e.raw}'.toLowerCase().contains(find.toLowerCase())).toList();
+    final all = s.history, tags = {for (final e in all) ...e.tags}.toList()..sort();
+    final list = all.where((e) => (tag.isEmpty || e.tags.contains(tag)) && (find.isEmpty || '${e.text} ${e.raw} ${e.tags.map((t) => '#$t').join(' ')}'.toLowerCase().contains(find.toLowerCase()))).toList();
     final ready = (status['mic'] ?? true) && ((status['keyboard'] ?? true) || (status['bubble'] ?? true));
     final week = all.where((e) => DateTime.now().difference(e.at).inDays < 7).fold(0, (n, e) => n + e.words);
     String? day;
@@ -204,19 +234,26 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         const SizedBox(height: 22),
         Text.rich(TextSpan(children: [TextSpan(text: '$week words', style: type(17, w: 650)), const TextSpan(text: ' in the last seven days')])),
         if (all.length > 6) Padding(padding: const EdgeInsets.only(top: 14), child: TextField(onChanged: (v) => setState(() => find = v), decoration: const InputDecoration(hintText: 'Search what you’ve said', prefixIcon: Icon(Icons.search_rounded)))),
+        if (tags.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+              for (final t in ['', ...tags]) Padding(padding: const EdgeInsets.only(right: 8), child: Pill(t.isEmpty ? 'All' : '#$t', () => setState(() => tag = t), solid: tag == t)),
+            ])),
+          ),
       ],
       for (final e in list.take(200)) ...[
         if (day != (day = dayName(e.at))) Padding(padding: const EdgeInsets.only(top: 24, bottom: 4), child: Text(day, style: type(15, w: 550, color: l.dim))),
         e.failed.isEmpty ? row(e, l) : lost(e, l),
       ],
-      if (list.isEmpty && find.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 20), child: Text('Nothing matches “$find”.', style: type(17, color: l.dim))),
+      if (list.isEmpty && (find.isNotEmpty || tag.isNotEmpty)) Padding(padding: const EdgeInsets.only(top: 20), child: Text(find.isEmpty ? 'Nothing tagged #$tag.' : 'Nothing matches “$find”.', style: type(17, color: l.dim))),
     ];
   }
 
   Widget row(Entry e, Look l) => Container(
         decoration: BoxDecoration(border: Border(top: BorderSide(color: l.line))),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: InkWell(onTap: () => open(e), child: Padding(padding: const EdgeInsets.symmetric(vertical: 13), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(e.text, maxLines: 3, overflow: TextOverflow.ellipsis), const SizedBox(height: 4), Text('${TimeOfDay.fromDateTime(e.at).format(context)}, ${places[e.place]?.toLowerCase() ?? ''}', style: type(14, color: l.dim))])))),
+          Expanded(child: InkWell(onTap: () => open(e), child: Padding(padding: const EdgeInsets.symmetric(vertical: 13), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(e.text, maxLines: 3, overflow: TextOverflow.ellipsis), const SizedBox(height: 4), Text('${TimeOfDay.fromDateTime(e.at).format(context)}, ${places[e.place]?.toLowerCase() ?? ''}${e.tags.map((t) => '  #$t').join()}', style: type(14, color: l.dim))])))),
           IconButton(tooltip: 'Copy', icon: Icon(Icons.copy_rounded, size: 21, color: l.dim), onPressed: () { Clipboard.setData(ClipboardData(text: e.text)); say(context, 'Copied.'); }),
         ]),
       );
@@ -295,14 +332,19 @@ class _EntrySheetState extends State<EntrySheet> {
   late final edit = TextEditingController(text: widget.entry.text);
   bool working = false, gone = false;
   late String lastAi = widget.entry.text;
+  late List<String> tags = [...widget.entry.tags];
+  final newTag = TextEditingController();
 
   @override
   void dispose() {
     // Their own fix to Gemini's wording, kept so later rewrites sound more like them.
     final mine = edit.text.trim(), ai = lastAi.trim();
     if (!gone && widget.store.key.isNotEmpty && widget.entry.raw.isNotEmpty && mine.isNotEmpty && mine != ai && ai != widget.entry.raw.trim() && mine.length < 800 && ai.length < 800) widget.store.learn(ai, mine);
-    if (!gone && widget.store.save && edit.text.trim().isNotEmpty && edit.text != widget.entry.text) widget.store.put(widget.entry..text = edit.text);
+    final moreTags = {...tags, ...hashtags(edit.text)}.toList();
+    final tagsChanged = moreTags.length != widget.entry.tags.length || moreTags.any((t) => !widget.entry.tags.contains(t));
+    if (!gone && widget.store.save && edit.text.trim().isNotEmpty && (edit.text != widget.entry.text || tagsChanged)) widget.store.put(widget.entry..text = edit.text..tags = moreTags);
     edit.dispose();
+    newTag.dispose();
     super.dispose();
   }
 
@@ -336,6 +378,15 @@ class _EntrySheetState extends State<EntrySheet> {
             Pill('Copy', () { Clipboard.setData(ClipboardData(text: edit.text)); Navigator.pop(context); say(context, 'Copied. Paste it anywhere.'); }, icon: Icons.copy_rounded, solid: true),
             Pill('Share', () => Phone.it.share(edit.text), icon: Icons.share_outlined),
             Pill('Delete', () { gone = true; widget.store.remove(e); Navigator.pop(context); }, color: l.bad),
+          ]),
+          const SizedBox(height: 20), Text('Tags', style: type(15, w: 550, color: l.dim)), const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            for (final t in tags) Pill('#$t', () => setState(() => tags.remove(t)), icon: Icons.close_rounded),
+            SizedBox(width: 150, child: TextField(controller: newTag, textInputAction: TextInputAction.done, decoration: const InputDecoration(hintText: 'Add a tag', isDense: true), onSubmitted: (v) {
+              final t = v.trim().replaceAll('#', '').replaceAll(RegExp(r'\s+'), '-').toLowerCase();
+              if (t.isNotEmpty && !tags.contains(t)) setState(() => tags.add(t));
+              newTag.clear();
+            })),
           ]),
           if (widget.store.key.isNotEmpty) ...[
             const SizedBox(height: 20), Text(working ? 'Asking Gemini' : 'Change it with Gemini', style: type(15, w: 550, color: l.dim)), const SizedBox(height: 8),

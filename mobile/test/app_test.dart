@@ -5,6 +5,7 @@ import 'package:cadence/cleanup.dart';
 import 'package:cadence/main.dart';
 import 'package:cadence/settings.dart';
 import 'package:cadence/store.dart';
+import 'package:cadence/todos.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -128,6 +129,81 @@ void main() {
       expect(asked.single.$1, isNot(contains('Shreyas')));
     });
   });
+  group('reminders', () {
+    final now = DateTime(2026, 12, 22, 9, 30); // a Tuesday
+    test('a time today, or tomorrow once it has passed', () {
+      final r = findTodo('Remind me to call Priya at 6', now)!;
+      expect([r.kind, r.title, r.due, r.timed], ['task', 'Call Priya', DateTime(2026, 12, 22, 18), true]);
+      expect(findTodo('remind me to take the bins out at 8 am', now)!.due, DateTime(2026, 12, 23, 8));
+    });
+    test('days, relative times and no time at all', () {
+      expect(findTodo('Remind me to pay rent on Friday', now)!.due, DateTime(2026, 12, 25, 9));
+      expect(findTodo('remind me in 2 hours to stretch', now)!.due, DateTime(2026, 12, 22, 11, 30));
+      expect(findTodo('Note to self: buy milk', now)!.due, isNull);
+      expect(findTodo('Remind me to email Ravi tomorrow at 3:30 pm', now)!.title, 'Email Ravi');
+    });
+    test('meetings to book, and things that are not to-dos', () {
+      final e = findTodo('Schedule a call with Anita next Monday', now)!;
+      expect([e.kind, e.who, e.due], ['event', 'Anita', DateTime(2026, 12, 28, 9)]);
+      expect(findTodo('I remember when we met at 6', now), isNull);
+      expect(findTodo('We meet at 6 for dinner', now), isNull);
+    });
+    test('to-dos are kept', () {
+      final s = Store(dir.path).load()..putTodo(Todo(id: '1', title: 'Call Priya', due: DateTime(2026, 12, 22, 18), timed: true));
+      expect(s.load().todos.single.title, 'Call Priya');
+      s.putTodo(s.todos.single..done = true);
+      expect(s.load().todos.single.done, true);
+      s.removeTodo('1');
+      expect(s.load().todos, isEmpty);
+    });
+  });
+  test('hashtags become tags', () {
+    expect(hashtags('Idea for the app #Work #ideas, not#this'), ['work', 'ideas']);
+    expect(Entry(id: '1', at: DateTime.now(), text: 'call back #family').tags, ['family']);
+  });
+  group('meetings', () {
+    final real = generate, realUp = upload, realUn = unload;
+    late Store s;
+    final asked = <String>[];
+    setUp(() {
+      asked.clear();
+      s = Store(dir.path).load()..set('key', 'k');
+      File('${dir.path}/m.aac').writeAsBytesSync(List.filled(4000, 1));
+      upload = (s, path, mime) async => ('https://files/abc', 'files/abc');
+      unload = (s, name) async { asked.add('deleted $name'); };
+      generate = (s, system, parts, {schema}) async {
+        asked.add(system);
+        if (system.startsWith('Write out')) {
+          expect(parts.single, {'fileData': {'mimeType': 'audio/aac', 'fileUri': 'https://files/abc'}});
+          return '{"title":"Launch plan","lines":[{"who":"Priya","at":"0:01","text":"We launch on Friday."},{"who":"Speaker 2","at":"0:05","text":"I will write the notes."}]}';
+        }
+        return '{"points":["Launch is on Friday"],"decisions":["Launch Friday"],"actions":[{"text":"Write the notes","who":"Speaker 2"}]}';
+      };
+    });
+    tearDown(() { generate = real; upload = realUp; unload = realUn; });
+    test('a recording becomes a transcript with speakers and a recap, and leaves Gemini', () async {
+      s.putMeeting(Meeting(id: 'm', at: DateTime.now(), audio: '${dir.path}/m.aac', status: 'recorded'));
+      await writeUp(s, 'm');
+      await Future<void>.delayed(Duration.zero);
+      final m = s.load().meeting('m')!;
+      expect([m.status, m.title, m.lines.first.who, m.points.single, m.actions.single.text], ['done', 'Launch plan', 'Priya', 'Launch is on Friday', 'Write the notes']);
+      expect(asked, contains('deleted files/abc'));
+      expect(m.writeUp, contains('Priya: We launch on Friday.'));
+    });
+    test('when Gemini fails, the recording is kept to try again', () async {
+      generate = (s, system, parts, {schema}) async => throw const AiError('No connection.');
+      s.putMeeting(Meeting(id: 'm', at: DateTime.now(), audio: '${dir.path}/m.aac', status: 'recorded'));
+      await writeUp(s, 'm');
+      final m = s.load().meeting('m')!;
+      expect([m.status, m.note], ['failed', 'No connection.']);
+      expect(File(m.audio).existsSync(), true);
+    });
+    test('summaries for reading aloud need a key', () async {
+      expect((await answer('summarise', {'dir': dir.path, 'text': 'A long message'}))['text'], isNotEmpty);
+      s.set('key', '');
+      expect((await answer('summarise', {'dir': dir.path, 'text': 'A long message'}))['note'], contains('Gemini key'));
+    });
+  });
   test('a backup leaves out the key and puts everything back', () {
     final s = Store(dir.path).load()
       ..set('key', 'secret-key')
@@ -173,6 +249,16 @@ void main() {
       expect(find.text('What you said'), findsOneWidget);
       await t.tap(find.text('Copy').last);
       await t.pumpAndSettle();
+      await t.tap(find.text('Meetings'));
+      await t.pumpAndSettle();
+      expect(find.text('Record a meeting'), findsOneWidget);
+      await t.tap(find.text('To-dos'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField).first, 'Call Priya at 6');
+      await t.tap(find.byTooltip('Add'));
+      await t.pumpAndSettle();
+      expect(s.load().todos.single.title, 'Call Priya');
+      expect(find.text('Call Priya'), findsOneWidget);
       await t.tap(find.text('Words'));
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextField).first, 'Ramanaa');

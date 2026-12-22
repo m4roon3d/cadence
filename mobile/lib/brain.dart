@@ -107,8 +107,11 @@ Future<String> Function(Store s, String system, List<Object> parts, {Object? sch
 
 Future<String> _generate(Store s, String system, List<Object> parts, {Object? schema}) async {
   // Debug builds only, for the emulator walk: a stand-in that is obviously not Gemini.
+  if (kDebugMode && s.key == 'try' && schema != null) return jsonEncode(_fake(schema));
   if (kDebugMode && s.key == 'try') return 'TEST REPLY (${_style.entries.where((e) => system.contains(e.value)).map((e) => styles[e.key]).join()}): Could we please meet at 3 pm tomorrow?';
-  final r = await _call(s.key, 'models/${Uri.encodeComponent(s.model)}:generateContent', body: {
+  // Meetings take longer: audio files, and long transcripts.
+  final long = parts.any((p) => p is Map && (p.containsKey('fileData') || '${p['text'] ?? ''}'.length > 15000));
+  final r = await _call(s.key, 'models/${Uri.encodeComponent(s.model)}:generateContent', limit: Duration(seconds: long ? 300 : 60), body: {
     'systemInstruction': {'parts': [{'text': system}]},
     'contents': [{'role': 'user', 'parts': parts}],
     if (schema != null) 'generationConfig': {'responseMimeType': 'application/json', 'responseSchema': schema},
@@ -213,6 +216,13 @@ Future<Map<String, Object?>> answer(String method, Map a) async {
     case 'unreply':
       s.set('reply', '');
       return {};
+    case 'summarise':
+      if (s.key.isEmpty) return {'note': 'Add your Gemini key in Cadence to get summaries.'};
+      try {
+        return {'text': await summarise(s, '${a['text']}')};
+      } on AiError catch (e) {
+        return {'note': e.message};
+      }
     case 'keep':
       if (a['replied'] == true) s.set('reply', '');
       if (s.save) s.put(Entry(id: DateTime.now().microsecondsSinceEpoch.toRadixString(36), at: DateTime.now(), place: place, app: app, raw: '${a['heard']}', text: '${a['text']}', secs: (a['secs'] as num? ?? 0).toDouble()));
@@ -220,3 +230,155 @@ Future<Map<String, Object?>> answer(String method, Map a) async {
   }
   throw ArgumentError(method);
 }
+
+
+/// Debug builds only: an answer shaped like the schema, so the emulator walk can see a finished meeting.
+Object _fake(Object? schema) {
+  final m = schema is Map ? schema : const {};
+  return switch (m['type']) {
+    'OBJECT' => {for (final e in ((m['properties'] as Map?) ?? {}).entries) e.key: _fake(e.value)},
+    'ARRAY' => [_fake(m['items']), _fake(m['items'])],
+    _ => 'Test',
+  };
+}
+
+AiError _why(int code, String text) {
+  if (code == 401 || code == 403 || text.contains('API key')) return const AiError('Gemini didn’t accept your key. Check it in Settings.');
+  if (code == 429) return const AiError('You’ve reached your Gemini limit for now. Wait a minute and try again.');
+  return AiError('Gemini had a problem ($code). Try again.');
+}
+
+/// Sends a long recording to Gemini's file store. Returns its address and name. Replaceable in tests.
+Future<(String, String)> Function(Store s, String path, String mime) upload = _upload;
+
+Future<(String, String)> _upload(Store s, String path, String mime) async {
+  final f = File(path), n = await f.length();
+  final http = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+  try {
+    final q = await http.postUrl(Uri.parse('https://generativelanguage.googleapis.com/upload/v1beta/files'));
+    q.headers
+      ..set('x-goog-api-key', s.key)
+      ..set('X-Goog-Upload-Protocol', 'resumable')
+      ..set('X-Goog-Upload-Command', 'start')
+      ..set('X-Goog-Upload-Header-Content-Length', '$n')
+      ..set('X-Goog-Upload-Header-Content-Type', mime)
+      ..contentType = ContentType.json;
+    q.add(utf8.encode(jsonEncode({'file': {'display_name': 'cadence-meeting'}})));
+    final r = await q.close().timeout(const Duration(seconds: 30));
+    final t = await r.transform(utf8.decoder).join();
+    final url = r.headers.value('x-goog-upload-url');
+    if (r.statusCode != 200 || url == null) throw _why(r.statusCode, t);
+    final u = await http.postUrl(Uri.parse(url));
+    u.headers
+      ..set('X-Goog-Upload-Offset', '0')
+      ..set('X-Goog-Upload-Command', 'upload, finalize');
+    u.contentLength = n;
+    await u.addStream(f.openRead());
+    final ur = await u.close().timeout(const Duration(minutes: 15));
+    final ut = await ur.transform(utf8.decoder).join();
+    if (ur.statusCode != 200) throw _why(ur.statusCode, ut);
+    var file = (jsonDecode(ut) as Map)['file'] as Map;
+    final name = '${file['name']}';
+    for (var i = 0; i < 90 && file['state'] == 'PROCESSING'; i++) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      file = await _call(s.key, name);
+    }
+    if (file['state'] == 'FAILED') throw const AiError('Gemini couldn’t read the recording.');
+    return ('${file['uri']}', name);
+  } on TimeoutException {
+    throw const AiError('Sending the recording took too long. Try again on a better connection.');
+  } on IOException {
+    throw const AiError('Gemini can’t be reached. Check your connection.');
+  } on FormatException {
+    throw const AiError('Gemini’s answer was unreadable. Try again.');
+  } finally {
+    http.close(force: true);
+  }
+}
+
+/// Removes the recording from Gemini once it has been written up. Best effort.
+Future<void> Function(Store s, String name) unload = (s, name) async {
+  final http = HttpClient();
+  try {
+    final q = await http.deleteUrl(Uri.parse('https://generativelanguage.googleapis.com/v1beta/$name'));
+    q.headers.set('x-goog-api-key', s.key);
+    await (await q.close().timeout(const Duration(seconds: 20))).drain<void>();
+  } on Exception {
+    // Gemini deletes files on its own after two days.
+  } finally {
+    http.close(force: true);
+  }
+};
+
+final _busy = <String>{};
+
+/// Turns a recorded meeting into a transcript with speakers, then a recap. Safe to call twice.
+Future<void> writeUp(Store s, String id) async {
+  if (!_busy.add(id)) return;
+  try {
+    final first = s.load().meeting(id);
+    if (first == null) return;
+    var m = first;
+    if (s.key.isEmpty) {
+      s.putMeeting(m..status = 'failed'..note = 'Add your Gemini key in Settings, then try again. The recording is kept.');
+      return;
+    }
+    s.putMeeting(m..status = 'working'..note = '');
+    try {
+      if (m.lines.isEmpty) {
+        final fake = kDebugMode && s.key == 'try';
+        final (uri, name) = fake ? ('', '') : await upload(s, m.audio, 'audio/aac');
+        try {
+          final out = jsonDecode(await generate(s, 'Write out this recorded meeting word for word, in order, as a list of turns. "who" is the speaker: use a name when people say it ("Thanks, Priya"), otherwise Speaker 1, Speaker 2 and so on, the same label for the same voice all the way through. "at" is when the turn starts, as m:ss or h:mm:ss. Drop fillers such as um and uh, keep everything else. Keep each person\'s own language. "title" is a short name for the meeting, a few words. If nobody speaks, return an empty list.', [
+            if (fake) {'text': 'test'} else {'fileData': {'mimeType': 'audio/aac', 'fileUri': uri}},
+          ], schema: {
+            'type': 'OBJECT',
+            'properties': {
+              'title': {'type': 'STRING'},
+              'lines': {'type': 'ARRAY', 'items': {'type': 'OBJECT', 'properties': {'who': {'type': 'STRING'}, 'at': {'type': 'STRING'}, 'text': {'type': 'STRING'}}, 'required': ['who', 'text']}},
+            },
+            'required': ['title', 'lines'],
+          })) as Map;
+          final latest = s.load().meeting(id) ?? m;
+          m = latest
+            ..lines = [for (final l in (out['lines'] as List? ?? []).whereType<Map>()) Line('${l['who'] ?? ''}', '${l['at'] ?? ''}', '${l['text'] ?? ''}'.trim())]
+            ..title = latest.title.isEmpty ? '${out['title'] ?? ''}'.trim() : latest.title;
+          s.putMeeting(m);
+        } finally {
+          if (name.isNotEmpty) unawaited(unload(s, name));
+        }
+      }
+      if (m.lines.isEmpty) {
+        s.putMeeting(m..status = 'done'..note = 'Nobody could be heard in this recording.');
+        return;
+      }
+      const list = {'type': 'ARRAY', 'items': {'type': 'STRING'}};
+      final r = jsonDecode(await generate(s, 'Summarise this meeting for the person who recorded it. Use only what is in the transcript. "points" are the main things discussed, a few short lines. If nothing was decided or assigned, return empty lists. "who" is a name from the transcript, or an empty string if nobody was named. Write in the main language of the transcript.', [
+        {'text': '<transcript>\n${m.lines.map((l) => '${l.who.isEmpty ? '' : '${l.who}: '}${l.text}').join('\n')}\n</transcript>'},
+      ], schema: {
+        'type': 'OBJECT',
+        'properties': {'points': list, 'decisions': list, 'actions': {'type': 'ARRAY', 'items': {'type': 'OBJECT', 'properties': {'text': {'type': 'STRING'}, 'who': {'type': 'STRING'}}, 'required': ['text']}}},
+        'required': ['points', 'decisions', 'actions'],
+      })) as Map;
+      List<String> strs(Object? x) => x is List ? x.map((e) => '$e'.trim()).where((e) => e.isNotEmpty).toList() : [];
+      final latest = s.load().meeting(id) ?? m;
+      s.putMeeting(latest
+        ..lines = m.lines
+        ..title = latest.title.isEmpty ? m.title : latest.title
+        ..points = strs(r['points'])
+        ..decisions = strs(r['decisions'])
+        ..actions = [for (final a in (r['actions'] as List? ?? []).whereType<Map>()) if ('${a['text'] ?? ''}'.trim().isNotEmpty) (text: '${a['text']}'.trim(), who: '${a['who'] ?? ''}'.trim())]
+        ..status = 'done'
+        ..note = '');
+    } on AiError catch (e) {
+      s.putMeeting((s.load().meeting(id) ?? m)..status = 'failed'..note = e.message);
+    } on Object {
+      s.putMeeting((s.load().meeting(id) ?? m)..status = 'failed'..note = 'Gemini’s answer was unreadable. Try again.');
+    }
+  } finally {
+    _busy.remove(id);
+  }
+}
+
+/// A short version of a long message, for reading aloud.
+Future<String> summarise(Store s, String text) => generate(s, 'Summarise this for someone who will hear it read aloud. Two to four short, plain sentences. Keep names, numbers, dates and anything they are asked to do. Use the same language as the text.', [{'text': '<text>\n$text\n</text>'}]);
