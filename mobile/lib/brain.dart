@@ -455,7 +455,9 @@ List<Word> wordsLearned(String ai, String mine) {
     if (swap) {
       final from = a[i], to = b[j];
       final special = RegExp(r'\p{Lu}', unicode: true).hasMatch(to.substring(1)) || RegExp(r'\d').hasMatch(to) || (RegExp(r'^\p{Lu}', unicode: true).hasMatch(to) && j > 0);
-      if (special && from.toLowerCase() != to.toLowerCase() && to.length > 1 && to.length < 30) out.add(Word(to, from));
+      // Only the first letter made a capital ("kubernetes" to "Kubernetes") is just the start of a sentence or a name already known.
+      final firstOnly = from.length == to.length && from.substring(1) == to.substring(1);
+      if (special && !firstOnly && from != to && to.length > 1 && to.length < 30) out.add(Word(to, from));
       i++; j++;
     } else if (d[i + 1][j] >= d[i][j + 1]) {
       i++;
