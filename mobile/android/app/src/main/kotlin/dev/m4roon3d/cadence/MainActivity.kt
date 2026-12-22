@@ -158,7 +158,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onPause() { TalkWidget.update(this); super.onPause() }
     override fun onDestroy() {
-        player?.release(); player = null if (MeetingService.onStopped != null && isFinishing) MeetingService.onStopped = null; end(); super.onDestroy() }
+        player?.release(); player = null
+        if (MeetingService.onStopped != null && isFinishing) MeetingService.onStopped = null; end(); super.onDestroy() }
 
     companion object { const val TALK = "dev.m4roon3d.cadence.TALK"; const val MEET = "dev.m4roon3d.cadence.MEET"; const val TODOS = "dev.m4roon3d.cadence.TODOS" }
 }
