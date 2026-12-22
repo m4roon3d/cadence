@@ -8,11 +8,11 @@ import 'package:cadence/look.dart';
 import 'package:cadence/store.dart';
 import 'package:flutter/services.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
-import 'package:launch_at_startup/launch_at_startup.dart';
+import 'package:launch_at_startup/legacy.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:record/record.dart';
-import 'package:tray_manager/tray_manager.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:tray_manager/legacy.dart';
+import 'package:window_manager/legacy.dart';
 
 import 'place.dart';
 import 'win.dart';
