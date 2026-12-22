@@ -5,7 +5,9 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.speech.SpeechRecognizer
@@ -20,6 +22,7 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var micAnswer: MethodChannel.Result? = null
     private var contactsAnswer: MethodChannel.Result? = null
+    private var notifyAnswer: MethodChannel.Result? = null
     private var fileAnswer: MethodChannel.Result? = null
     private var saving = ""
     private var pending: Map<String, Any?>? = null
@@ -39,23 +42,39 @@ class MainActivity : FlutterActivity() {
         if (i == null) return null
         val text = if (i.action == Intent.ACTION_SEND) i.getStringExtra(Intent.EXTRA_TEXT) else null
         val talk = i.action == TALK
-        if (text == null && !talk) return null
-        i.action = Intent.ACTION_MAIN // so it isn't acted on twice
-        return mapOf("text" to text, "talk" to talk)
+        val tab = when (i.action) { MEET -> "meetings"; TODOS -> "todos"; else -> null }
+        if (text == null && !talk && tab == null) return null
+        val start = i.getBooleanExtra("start", false)
+        i.action = Intent.ACTION_MAIN
+        return mapOf("text" to text, "talk" to talk, "tab" to tab, "start" to start)
     }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         val c = MethodChannel(engine.dartExecutor.binaryMessenger, "cadence/native"); channel = c
+        MeetingService.onStopped = { path -> runOnUiThread { c.invokeMethod("meetingStopped", path) } }
         c.setMethodCallHandler { call, result ->
             when (call.method) {
                 "dir" -> result.success(filesDir.path)
                 "launch" -> { result.success(pending); pending = null }
-                "status" -> result.success(mapOf("mic" to hasMic(), "bubble" to bubbleOn(), "device" to Hearing.canHearOnDevice(this), "keyboard" to keyboardOn(), "live" to SpeechRecognizer.isRecognitionAvailable(this)))
+                "status" -> result.success(mapOf("mic" to hasMic(), "bubble" to bubbleOn(), "device" to Hearing.canHearOnDevice(this), "keyboard" to keyboardOn(), "live" to SpeechRecognizer.isRecognitionAvailable(this), "exact" to Remind.exact(this), "notify" to canNotify()))
                 "askMic" -> if (hasMic()) result.success(true) else { micAnswer?.success(false); micAnswer = result; requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7) }
                 "contacts" -> if (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) result.success(names()) else { contactsAnswer?.success(null); contactsAnswer = result; requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 8) }
                 "saveFile" -> { fileAnswer?.success(false); fileAnswer = result; saving = call.argument<String>("text") ?: ""; pick(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, call.argument<String>("name")), 21) }
                 "openFile" -> { fileAnswer?.success(null); fileAnswer = result; pick(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 22) }
+                "askNotify" -> if (canNotify()) result.success(true) else { notifyAnswer?.success(false); notifyAnswer = result; requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9) }
+                "meetStart" -> if (!hasMic()) result.success(false) else { MeetingService.start(this, call.argument<String>("path")!!); result.success(true) }
+                "meetStop" -> { MeetingService.stop(this); result.success(null) }
+                "meetState" -> result.success(mapOf("path" to MeetingService.file, "since" to MeetingService.since))
+                "remind" -> { Remind.set(this, call.argument<String>("id")!!, call.argument<Number>("at")!!.toLong()); result.success(null) }
+                "unremind" -> { Remind.cancel(this, call.argument<String>("id")!!); result.success(null) }
+                "exactAlarms" -> { if (Build.VERSION.SDK_INT >= 31) open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", packageName, null))); result.success(null) }
+                "calendar" -> {
+                    val at = call.argument<Number>("at")?.toLong()
+                    val i = Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI).putExtra(CalendarContract.Events.TITLE, call.argument<String>("title")).putExtra(CalendarContract.Events.DESCRIPTION, call.argument<String>("details"))
+                    if (at != null) { i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, at); if (call.argument<Boolean>("timed") == true) i.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, at + 30 * 60_000L) else i.putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, true) }
+                    result.success(try { startActivity(i); true } catch (_: Exception) { false })
+                }
                 "openKeyboards" -> { open(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)); result.success(null) }
                 "openBubble" -> { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); result.success(null) }
                 "openApp" -> { open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))); result.success(null) }
@@ -110,6 +129,7 @@ class MainActivity : FlutterActivity() {
 
     private fun awake() = window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     private fun end() { hearing?.cancel(); hearing = null; awake() }
+    private fun canNotify() = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     private fun hasMic() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     private fun open(i: Intent) { try { startActivity(i) } catch (_: Exception) {} }
     private fun keyboardOn() = getSystemService(InputMethodManager::class.java).enabledInputMethodList.any { it.packageName == packageName }
@@ -123,11 +143,12 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code == 7) { micAnswer?.success(hasMic()); micAnswer = null }
+        if (code == 9) { notifyAnswer?.success(canNotify()); notifyAnswer = null }
         if (code == 8) { contactsAnswer?.success(if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) names() else null); contactsAnswer = null }
     }
 
     override fun onPause() { TalkWidget.update(this); super.onPause() }
-    override fun onDestroy() { end(); super.onDestroy() }
+    override fun onDestroy() { if (MeetingService.onStopped != null && isFinishing) MeetingService.onStopped = null; end(); super.onDestroy() }
 
-    companion object { const val TALK = "dev.m4roon3d.cadence.TALK" }
+    companion object { const val TALK = "dev.m4roon3d.cadence.TALK"; const val MEET = "dev.m4roon3d.cadence.MEET"; const val TODOS = "dev.m4roon3d.cadence.TODOS" }
 }

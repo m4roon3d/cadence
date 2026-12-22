@@ -3,6 +3,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:label="Cadence"
@@ -30,6 +35,8 @@
             </intent-filter>
             <intent-filter>
                 <action android:name="dev.m4roon3d.cadence.TALK" />
+                <action android:name="dev.m4roon3d.cadence.MEET" />
+                <action android:name="dev.m4roon3d.cadence.TODOS" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
@@ -75,6 +82,40 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget" />
         </receiver>
 
+        <activity
+            android:name=".ReadActivity"
+            android:exported="true"
+            android:label="@string/read"
+            android:theme="@style/Read"
+            android:excludeFromRecents="true"
+            android:taskAffinity="dev.m4roon3d.cadence.read">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <activity-alias
+            android:name=".Summarise"
+            android:exported="true"
+            android:label="@string/summarise"
+            android:targetActivity=".ReadActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+
+        <service android:name=".MeetingService" android:exported="false" android:foregroundServiceType="microphone" />
+
+        <receiver android:name=".RemindReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <meta-data android:name="flutterEmbedding" android:value="2" />
     </application>
 
@@ -85,6 +126,13 @@
         </intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.INSERT" />
+            <data android:mimeType="vnd.android.cursor.item/event" />
         </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />

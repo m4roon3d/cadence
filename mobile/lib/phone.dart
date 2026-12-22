@@ -11,6 +11,7 @@ class Phone {
         case 'done': onDone?.call(a['text'] as String?, a['wav'] as String?, (a['secs'] as num).toDouble());
         case 'failed': onFailed?.call('$a');
         case 'intent': onIntent?.call(a as Map);
+        case 'meetingStopped': onMeetingStopped?.call('$a');
       }
     });
   }
@@ -22,6 +23,21 @@ class Phone {
   void Function(String? text, String? wav, double secs)? onDone;
   void Function(String message)? onFailed;
   void Function(Map m)? onIntent;
+  void Function(String path)? onMeetingStopped;
+
+  Future<bool> askNotify() async => await _c.invokeMethod<bool>('askNotify') ?? false;
+  Future<bool> meetStart(String path) async => await _c.invokeMethod<bool>('meetStart', {'path': path}) ?? false;
+  Future<void> meetStop() => _c.invokeMethod('meetStop');
+  /// The recording in progress, if any, and when it started.
+  Future<(String?, DateTime?)> meetState() async {
+    final m = await _c.invokeMapMethod<String, Object?>('meetState');
+    final at = (m?['since'] as num?)?.toInt() ?? 0;
+    return (m?['path'] as String?, at > 0 ? DateTime.fromMillisecondsSinceEpoch(at) : null);
+  }
+  Future<void> remind(String id, DateTime at) => _c.invokeMethod('remind', {'id': id, 'at': at.millisecondsSinceEpoch});
+  Future<void> unremind(String id) => _c.invokeMethod('unremind', {'id': id});
+  Future<void> exactAlarms() => _c.invokeMethod('exactAlarms');
+  Future<bool> calendar(String title, DateTime? at, bool timed, String details) async => await _c.invokeMethod<bool>('calendar', {'title': title, 'at': at?.millisecondsSinceEpoch, 'timed': timed, 'details': details}) ?? false;
 
   /// What opened the app: shared text, or a request to start talking.
   Future<Map?> launch() => _c.invokeMethod<Map>('launch');

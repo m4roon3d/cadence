@@ -3,4 +3,9 @@
     <shortcut android:shortcutId="talk" android:enabled="true" android:icon="@drawable/ic_mic" android:shortcutShortLabel="@string/widget_title">
         <intent android:action="dev.m4roon3d.cadence.TALK" android:targetPackage="dev.m4roon3d.cadence" android:targetClass="dev.m4roon3d.cadence.MainActivity" />
     </shortcut>
+    <shortcut android:shortcutId="meet" android:enabled="true" android:icon="@drawable/ic_mic" android:shortcutShortLabel="@string/meet">
+        <intent android:action="dev.m4roon3d.cadence.MEET" android:targetPackage="dev.m4roon3d.cadence" android:targetClass="dev.m4roon3d.cadence.MainActivity">
+            <extra android:name="start" android:value="true" />
+        </intent>
+    </shortcut>
 </shortcuts>
